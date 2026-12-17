@@ -1,0 +1,30 @@
+{
+  "mode": "online",
+  "nats": {
+    "address": "127.0.0.1",
+    "port": 4222
+  },
+  "subjects": {
+    "dataset_host": "equinox.dataset",
+    "model_host": "equinox.model",
+    "shutdown": "equinox.shutdown"
+  },
+  "retry": {
+    "delay_ms": 1000,
+    "attempts": 5
+  },
+  "limits": {
+    "max_dataset_bytes": "default",
+    "max_model_bytes": "default",
+    "dataset_pending_bytes": "default"
+  },
+  "hyperparameters": {
+    "max_features": "default",
+    "min_samples_leaf": "default",
+    "min_samples_split": "default",
+    "growth_rate": "default",
+    "max_population": 20,
+    "min_accuracy": 0.95
+  },
+  "log": null
+}

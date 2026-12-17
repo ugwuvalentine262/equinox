@@ -1,0 +1,168 @@
+cmake_minimum_required(VERSION 3.20)
+
+# ============================================================================
+#  Equinox - root build script
+# ============================================================================
+#
+#  Layout of the repository (only the parts that matter to the build):
+#
+#    CMakeLists.txt              <- this file: global settings + dependencies
+#    src/core/                   <- static library `equinox-core`
+#      CMakeLists.txt
+#      include/                  <- public headers of the library
+#    src/tools/                  <- the command-line programs
+#      CMakeLists.txt            <- settings shared by both programs
+#      common/                   <- headers used by both programs
+#      learner/                  <- `equinox-learner` (project EquinoxLearner)
+#      thinker/                  <- `equinox-thinker` (project EquinoxThinker)
+#
+#  What this file does
+#  -------------------
+#
+#    1. Declares the root project (Equinox) and its version.
+#    2. Sets build-wide options: C++ standard, output folder, warnings.
+#    3. Finds the third-party dependencies (OpenSSL, Threads, NATS) ONCE, so
+#       that a missing dependency fails the configure step immediately.
+#    4. Adds the two sub-folders, `core` first and `tools` second.
+#
+#  Everything set here (variables, compile options) is inherited by the
+#  sub-folders added with add_subdirectory(), so they do not repeat it.
+#
+#  Dependencies
+#  ------------
+#
+#  The repository contains the JSON and SHA-256 headers it uses, but it does
+#  not contain the NATS C library or OpenSSL. Configure with an installed NATS
+#  C static library and an OpenSSL installation. Examples:
+#
+#    cmake -S . -B build \
+#      -DNATS_ROOT=/path/to/nats.c/build \
+#      -DOPENSSL_ROOT_DIR=/path/to/openssl
+#
+#  If dependencies are installed outside the platform's normal search paths,
+#  pass explicit, platform-appropriate paths:
+#
+#    cmake -S . -B build -G Ninja \
+#      -DCMAKE_PREFIX_PATH=/path/to/nats \
+#      -DNATS_ROOT=/path/to/nats \
+#      -DOPENSSL_ROOT_DIR=/path/to/openssl
+#
+#  Static-linking note
+#  -------------------
+#
+#  `OPENSSL_USE_STATIC_LIBS` is enabled before find_package(OpenSSL). NATS is
+#  loaded through the CMake package exported by nats.c, which provides the
+#  `cnats::nats_static` target. That target itself declares its OpenSSL SSL,
+#  OpenSSL Crypto, and Threads dependencies.
+#
+# ============================================================================
+
+# The root project. Its version describes the Equinox suite as a whole and is
+# INDEPENDENT of the versions of the learner and thinker programs (those are
+# declared in their own CMakeLists.txt files). Format: MAJOR.MINOR.PATCH.
+project(Equinox VERSION 1.0.0 LANGUAGES CXX)
+
+# The source uses C++17-compatible features, but C++20 is the supported build
+# mode. Requiring the standard prevents a compiler from silently selecting an
+# older language mode with subtly different library behavior.
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Put every executable in <build>/bin so they are easy to find. Because this
+# variable is set before the sub-folders are added, it applies to the
+# executables defined in src/tools/.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# -----------------------------------------------------------------------------
+# Compiler diagnostics
+# -----------------------------------------------------------------------------
+
+# add_compile_options() applies to every target created from here on, in this
+# folder and in all sub-folders, so the core library and both programs get the
+# same warnings.
+if(MSVC)
+    # /W4 gives useful diagnostics without turning third-party headers into
+    # fatal errors. /permissive- asks MSVC to follow standard C++ more closely.
+    add_compile_options(/W4 /permissive-)
+else()
+    # These warnings are especially useful in the serialization and concurrency
+    # code. They are warnings, not errors, because compiler versions differ in
+    # how aggressively they diagnose third-party header code.
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+# -----------------------------------------------------------------------------
+# OpenSSL: require the static TLS dependencies before finding NATS
+# -----------------------------------------------------------------------------
+
+# This variable is documented by CMake's FindOpenSSL module. Setting it before
+# find_package asks the module to prefer static libraries over shared ones.
+set(OPENSSL_USE_STATIC_LIBS TRUE CACHE BOOL
+    "Prefer static OpenSSL libraries for Equinox" FORCE)
+
+find_package(OpenSSL REQUIRED COMPONENTS SSL Crypto)
+
+if(NOT TARGET OpenSSL::SSL OR NOT TARGET OpenSSL::Crypto)
+    message(FATAL_ERROR
+        "OpenSSL was found, but its SSL/Crypto imported targets are missing. "
+        "Install the OpenSSL development package and set OPENSSL_ROOT_DIR if "
+        "the installation is not on CMake's search path.")
+endif()
+
+message(STATUS "Equinox: OpenSSL SSL target = OpenSSL::SSL")
+message(STATUS "Equinox: OpenSSL Crypto target = OpenSSL::Crypto")
+
+# Threads are needed by the NATS client and by the learner's online condition
+# variable/callback design. CMake chooses the correct platform implementation.
+find_package(Threads REQUIRED)
+
+# -----------------------------------------------------------------------------
+# NATS C static library discovery through the installed CMake package
+# -----------------------------------------------------------------------------
+
+# nats.c installs `cnats-config.cmake`, which exports the static target
+# `cnats::nats_static`. NATS_ROOT is optional; when supplied, adding it to
+# CMAKE_PREFIX_PATH lets find_package locate that installed package without
+# requiring the caller to repeat the prefix separately.
+set(NATS_ROOT "" CACHE PATH
+    "Install prefix containing lib/cmake/cnats/cnats-config.cmake")
+if(NATS_ROOT)
+    list(PREPEND CMAKE_PREFIX_PATH "${NATS_ROOT}")
+endif()
+
+find_package(cnats CONFIG REQUIRED)
+
+if(NOT TARGET cnats::nats_static)
+    message(FATAL_ERROR
+        "The installed nats.c CMake package was found, but it does not export "
+        "cnats::nats_static. Rebuild/install nats.c with its static library "
+        "and CMake export targets enabled.")
+endif()
+
+message(STATUS "Equinox: NATS target = cnats::nats_static")
+
+# -----------------------------------------------------------------------------
+# Sub-folders
+# -----------------------------------------------------------------------------
+
+# The core library comes first because the programs in src/tools link against
+# the `equinox-core` target it defines. (CMake would also accept the opposite
+# order, but this order mirrors the dependency direction and is easier to read.)
+add_subdirectory(src/core)
+
+# The programs: equinox-learner and equinox-thinker.
+add_subdirectory(src/tools)
+
+# -----------------------------------------------------------------------------
+# Final configure-time summary
+# -----------------------------------------------------------------------------
+
+message(STATUS "")
+message(STATUS "Equinox ${Equinox_VERSION} configuration complete")
+message(STATUS "  C++ standard: C++${CMAKE_CXX_STANDARD}")
+message(STATUS "  Output directory: ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+message(STATUS "  Targets: equinox-core, equinox-learner, equinox-thinker")
+message(STATUS "  NATS: static library requested")
+message(STATUS "  OpenSSL: static libraries requested")
+message(STATUS "")
