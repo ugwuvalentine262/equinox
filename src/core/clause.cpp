@@ -20,6 +20,7 @@
 
 #include <algorithm>  // std::sort, std::unique, std::lower_bound,
                       // std::binary_search, std::min, std::max
+#include <cmath>      // std::isnan, std::isinf
 #include <cstddef>    // std::size_t
 #include <cstring>    // std::memcpy, std::memcmp
 #include <iomanip>    // std::setw, std::setfill
@@ -54,6 +55,15 @@ std::string hex64(std::uint64_t value) {
     std::ostringstream out;
     out << "0x" << std::hex << std::uppercase << std::setw(16)
         << std::setfill('0') << value;
+    return out.str();
+}
+
+// Formats a double with enough digits (max_digits10) that the printed text
+// identifies the exact value. Used in error messages about the quality.
+std::string double_text(double value) {
+    std::ostringstream out;
+    out << std::setprecision(std::numeric_limits<double>::max_digits10)
+        << value;
     return out.str();
 }
 
@@ -145,8 +155,16 @@ private:
 constexpr char magic[] = "EQUINOX-CLAUSE";
 constexpr std::size_t magic_size = sizeof(magic) - 1;
 
-// The format version written by write() and required by read().
-constexpr std::uint32_t format_version = 1;
+// The format version written by write() and required by read(). Version 2
+// added the `quality_` field to the payload (version 1 had none).
+constexpr std::uint32_t format_version = 2;
+
+// The quality is stored as the 8 bytes of an IEEE 754 binary64 value (in
+// native byte order, like every other multi-byte field). That is what
+// `double` is on every platform this code targets; refuse to compile
+// anywhere else instead of writing records that cannot be read back.
+static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559,
+              "clause serialization requires an IEEE 754 binary64 double");
 
 // The payload size comes from the file, so it cannot be trusted: a
 // corrupt or hostile file could claim 2^60 bytes. Instead of allocating
@@ -161,6 +179,7 @@ public:
 
     void u32(std::uint32_t value) { raw(&value, sizeof value); }
     void u64(std::uint64_t value) { raw(&value, sizeof value); }
+    void f64(double value) { raw(&value, sizeof value); }
 
 private:
     // Copies the object representation of an integer (native byte order)
@@ -188,6 +207,7 @@ public:
 
     bool u32(std::uint32_t& value) { return raw(&value, sizeof value); }
     bool u64(std::uint64_t& value) { return raw(&value, sizeof value); }
+    bool f64(double& value) { return raw(&value, sizeof value); }
 
 private:
     bool raw(void* destination, std::size_t count) {
@@ -273,17 +293,19 @@ clause::validation_error::validation_error(const std::string& message)
 // =======================================================================
 
 // The constructor only runs the steps documented in clause.hpp, in the
-// documented order. Each step throws validation_error when a rule is
-// broken. The constructor catches EVERYTHING that is thrown (a rule
-// violation, or even std::bad_alloc while building the indexes): it clears
-// every member so no half-built state can ever be observed, writes the
-// reason to std::clog, and returns normally. The result is the empty
-// (invalid) clause, which the caller detects with `if (!c)`. No exception
-// ever leaves the constructor.
+// documented order (atoms, goal, quality, constraint variables, equalities
+// and contradictions, substitution, inequalities, indexes). Each step throws
+// validation_error when a rule is broken. The constructor catches
+// EVERYTHING that is thrown (a rule violation, or even std::bad_alloc while
+// building the indexes): it clears every member so no half-built state can
+// ever be observed, writes the reason to std::clog, and returns normally.
+// The result is the empty (invalid) clause, which the caller detects with
+// `if (!c)`. No exception ever leaves the constructor.
 clause::clause(const std::map<predicate, std::uint32_t>& predicates,
                const std::set<variable_pair>& inequalities,
                const std::set<variable_pair>& equalities,
-               std::uint64_t goal_hash) {
+               std::uint64_t goal_hash,
+               double quality) {
     try {
         // Step 1: atoms are well formed.
         check_predicates_(predicates);
@@ -291,20 +313,25 @@ clause::clause(const std::map<predicate, std::uint32_t>& predicates,
         // Step 2: exactly one atom carries the goal hash.
         check_goal_(predicates, goal_hash);
 
-        // Step 3: constraint variables are valid and occur in the atoms.
+        // Step 3: the quality is a positive real number.
+        check_quality_(quality);
+
+        // Step 4: constraint variables are valid and occur in the atoms.
         check_constraint_variables_(predicates, inequalities, equalities);
 
-        // Steps 4-6: find equality classes, reject contradictions,
+        // Steps 5-7: find equality classes, reject contradictions,
         // substitute representatives, store the inequalities. The result
         // is the list of atoms after substitution.
         const std::vector<predicate> atoms =
             resolve_constraints_(predicates, inequalities, equalities);
 
-        // Step 7: flatten the atoms and build the two index maps.
+        // Step 8: flatten the atoms and build the two index maps.
         build_indexes_(atoms);
 
-        // Only now that everything succeeded is the goal recorded.
+        // Only now that everything succeeded are the goal and the quality
+        // recorded.
         goal_hash_ = goal_hash;
+        quality_ = quality;
     } catch (const std::exception& error) {
         // validation_error (a std::runtime_error) and std::bad_alloc etc.
         clear_();
@@ -390,7 +417,19 @@ void clause::check_goal_(const std::map<predicate, std::uint32_t>& predicates,
     }
 }
 
-// ----- Step 3: variables used in constraints ----------------------------
+// ----- Step 3: quality --------------------------------------------------
+void clause::check_quality_(double quality) const {
+    // The quality must be a positive real number. quality_problem_ decides
+    // (NaN, infinity, zero and negative values are all rejected); here the
+    // text it returns is only wrapped into the exception.
+    const char* problem = quality_problem_(quality);
+    if (problem != nullptr) {
+        throw validation_error("quality " + double_text(quality) + ": " +
+                               problem);
+    }
+}
+
+// ----- Step 4: variables used in constraints ----------------------------
 void clause::check_constraint_variables_(
     const std::map<predicate, std::uint32_t>& predicates,
     const std::set<variable_pair>& inequalities,
@@ -427,7 +466,7 @@ void clause::check_constraint_variables_(
     }
 }
 
-// ----- Steps 4-6: equalities, contradictions, substitution --------------
+// ----- Steps 5-7: equalities, contradictions, substitution --------------
 std::vector<clause::predicate> clause::resolve_constraints_(
     const std::map<predicate, std::uint32_t>& predicates,
     const std::set<variable_pair>& inequalities,
@@ -437,7 +476,7 @@ std::vector<clause::predicate> clause::resolve_constraints_(
     // smallest index) is the class's smallest variable value.
     const std::vector<std::uint32_t> variables = collect_variables(predicates);
 
-    // Position of a variable in `variables`. Step 3 guaranteed that every
+    // Position of a variable in `variables`. Step 4 guaranteed that every
     // constraint variable is in there, so lower_bound lands exactly on it.
     const auto index_of = [&variables](std::uint32_t variable) {
         return static_cast<std::size_t>(
@@ -445,13 +484,13 @@ std::vector<clause::predicate> clause::resolve_constraints_(
             variables.begin());
     };
 
-    // ---- Step 4a: merge the equality classes --------------------------
+    // ---- Step 5a: merge the equality classes --------------------------
     disjoint_sets classes(variables.size());
     for (const variable_pair& pair : equalities) {
         classes.unite(index_of(pair.var1), index_of(pair.var2));
     }
 
-    // ---- Step 4b: reject contradictions -------------------------------
+    // ---- Step 5b: reject contradictions -------------------------------
     // Two variables in the same class are forced to be equal. An
     // inequality between them therefore contradicts the equalities, whether
     // the equality is direct (x = y, x != y), reached through a chain
@@ -483,7 +522,7 @@ std::vector<clause::predicate> clause::resolve_constraints_(
         return variables[classes.find(index_of(variable))];
     };
 
-    // ---- Step 5: substitute representatives in the atoms ---------------
+    // ---- Step 6: substitute representatives in the atoms ---------------
     // Atoms come out in the map's iteration order, which is the order in
     // which build_indexes_ will lay them into `args_`. The substitution is
     // done on copies: the caller's map is const and stays untouched.
@@ -497,12 +536,12 @@ std::vector<clause::predicate> clause::resolve_constraints_(
         atoms.push_back(std::move(atom));
     }
 
-    // ---- Step 6: store the inequalities --------------------------------
+    // ---- Step 7: store the inequalities --------------------------------
     // Replace both variables of every pair by their representatives, put
     // the smaller one first, and hand the list to the bulk constructor of
     // equinox::set, which sorts and removes duplicates in one go. (Two
     // different input pairs can become the same pair after substitution.)
-    // Step 4b guarantees the two representatives differ, so var1 < var2
+    // Step 5b guarantees the two representatives differ, so var1 < var2
     // holds strictly.
     std::vector<variable_pair> kept;
     kept.reserve(inequalities.size());
@@ -518,7 +557,7 @@ std::vector<clause::predicate> clause::resolve_constraints_(
     return atoms;
 }
 
-// ----- Step 7: flatten and index ----------------------------------------
+// ----- Step 8: flatten and index ----------------------------------------
 void clause::build_indexes_(const std::vector<predicate>& atoms) {
     // Start from a clean slate (inequalities_ was already filled by the
     // previous step and is left alone).
@@ -591,6 +630,7 @@ void clause::build_indexes_(const std::vector<predicate>& atoms) {
 // capacity, which is fine.
 void clause::clear_() noexcept {
     goal_hash_ = 0;
+    quality_ = 0.0;
     args_.clear();
     predicates_.clear();
     variables_.clear();
@@ -628,6 +668,26 @@ const char* clause::argument_problem_(std::uint32_t arg) noexcept {
     if ((arg & identity_mask_) == 0) {
         return "the variable's identity (bits 0..29) is zero; variables "
                "must be strictly positive";
+    }
+    return nullptr;  // valid
+}
+
+// Decides whether `quality` is a positive real number. The checks are
+// ordered so each message names the real problem. NaN must be tested
+// first: every comparison with NaN is false, so it would slip through a
+// plain `quality <= 0.0` test and be accepted as "positive".
+const char* clause::quality_problem_(double quality) noexcept {
+    if (std::isnan(quality)) {
+        return "it is NaN (not a number); quality must be a positive real "
+               "number";
+    }
+    if (std::isinf(quality)) {
+        return "it is infinite; quality must be a finite, positive real "
+               "number";
+    }
+    if (quality <= 0.0) {
+        return "it is not positive; quality must be strictly greater than "
+               "zero";
     }
     return nullptr;  // valid
 }
@@ -711,11 +771,13 @@ bool clause::read(std::istream& in) {
 
 // ----- encode_ ----------------------------------------------------------
 // Writes the payload described in clause.hpp, member by member. All counts
-// are 64-bit; indexes and variables are 32-bit.
+// are 64-bit; indexes and variables are 32-bit; the quality is the 64-bit
+// IEEE 754 value of a double.
 void clause::encode_(std::vector<unsigned char>& payload) const {
     byte_writer out(payload);
 
     out.u64(goal_hash_);
+    out.f64(quality_);
 
     out.u64(args_.size());
     for (const std::uint32_t argument : args_) {
@@ -853,7 +915,7 @@ bool clause::decode_(const std::vector<unsigned char>& payload,
     // memory is reserved, so a lying count can never trigger a huge
     // allocation.
 
-    if (!in.u64(goal_hash_)) {
+    if (!in.u64(goal_hash_) || !in.f64(quality_)) {
         return truncated();
     }
 
@@ -956,6 +1018,15 @@ bool clause::decode_(const std::vector<unsigned char>& payload,
     // hand-made file can carry a correct digest and still describe an
     // impossible clause. These checks re-establish everything the
     // constructor guarantees.
+
+    // ---- quality_: a positive real number --------------------------------
+    // The digest does not protect against a hand-made record, which could
+    // carry NaN, infinity, zero or a negative number with a correct digest.
+    const char* quality_problem = quality_problem_(quality_);
+    if (quality_problem != nullptr) {
+        reason = "quality " + double_text(quality_) + ": " + quality_problem;
+        return false;
+    }
 
     // ---- args_: non-empty, every entry a valid variable -----------------
     if (args_.empty()) {

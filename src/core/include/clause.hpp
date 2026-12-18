@@ -44,6 +44,13 @@
 //  * Predicates in a clause contain ONLY variables. Constants (bit 30) are
 //    reserved for other parts of the system (e.g. states) and are
 //    therefore REJECTED inside a clause.
+//  * quality   : a `double` (called `quality`, or `q` for short) that
+//                is attached to the whole clause. It must be a POSITIVE REAL
+//                NUMBER: finite and strictly greater than zero. Zero,
+//                negative values, NaN and +/- infinity are REJECTED. The
+//                clause does not interpret the number; it validates it,
+//                stores it, and serializes it together with the rest of the
+//                data.
 //
 // Lifecycle of the constraints
 // ----------------------------
@@ -195,8 +202,8 @@ public:
     // placeholder that is assigned to later.
     clause() = default;
 
-    // Main constructor. Builds a clause from its atoms, its constraints and
-    // the hash of its GOAL predicate, and VALIDATES everything.
+    // Main constructor. Builds a clause from its atoms, its constraints, the
+    // hash of its GOAL predicate and its QUALITY, and VALIDATES everything.
     //
     // Parameters
     // ----------
@@ -213,6 +220,10 @@ public:
     //  goal_hash    : the FNV-1a hash (`predicate::type`) of the GOAL
     //                 predicate, i.e. the predicate this clause is a rule
     //                 for. Exactly one atom of the clause must carry it.
+    //  quality      : the quality `q` of the clause. It must be a positive
+    //                 real number (finite and strictly greater than zero,
+    //                 see step 3). It is stored as given and is never
+    //                 changed by the clause itself.
     //
     // What the constructor does, in this order
     // ----------------------------------------
@@ -220,15 +231,18 @@ public:
     //     and every argument must be a variable (bit 31 set, bit 30
     //     clear, identity bits 0..29 not all zero). An argument with
     //     neither flag set is undefined; one with the constant flag
-    //     (bit 30) is a constant; both are rejected. All atoms with the same `type` must have the
-    //     same arity.
+    //     (bit 30) is a constant; both are rejected. All atoms with the
+    //     same `type` must have the same arity.
     //  2. Goal: exactly ONE atom in the whole clause has `type ==
     //     goal_hash`. Zero or more than one is an error (even if the
     //     several atoms have different variables).
-    //  3. Constraint variables: every variable of every pair, in BOTH
+    //  3. Quality: `quality` must be a positive real number, i.e. finite
+    //     (not NaN, not +/- infinity) and strictly greater than zero. Zero
+    //     and negative values are errors.
+    //  4. Constraint variables: every variable of every pair, in BOTH
     //     constraint sets, must be a valid variable (rule of step 1) and
     //     must occur at least once in some atom.
-    //  4. Contradictions: the equality pairs are merged into equivalence
+    //  5. Contradictions: the equality pairs are merged into equivalence
     //     classes of variables (x = y and y = z puts x, y and z in one
     //     class: equality is transitive). Then every inequality pair is
     //     checked: if its two variables are in the SAME class, the clause
@@ -241,26 +255,29 @@ public:
     //     Redundant but consistent input is accepted silently:
     //         x = x, or a repeated pair. ((x, y) and (y, x) are the same
     //         pair, see variable_pair, so a set holds only one of them.)
-    //  5. Substitution: each equivalence class gets one REPRESENTATIVE
+    //  6. Substitution: each equivalence class gets one REPRESENTATIVE
     //     (the smallest variable value of the class). Every occurrence of
     //     a variable in the atoms, and in the inequality pairs, is replaced
     //     by its class representative. The equality constraints are then
     //     dropped. Atoms that become identical after substitution are NOT
     //     merged; each stays in the clause.
-    //  6. Inequalities are stored in canonical form: after substitution each
+    //  7. Inequalities are stored in canonical form: after substitution each
     //     pair is ordered so that var1 < var2, and duplicates collapse
     //     (the storage is a set).
-    //  7. Atoms are flattened into the `args_` vector, one after the other,
+    //  8. Atoms are flattened into the `args_` vector, one after the other,
     //     in the iteration order of the std::map (ascending by predicate
     //     operator<), and the two index maps (`predicates_`, `variables_`)
     //     are built.
     //
+    // Only when ALL steps have succeeded are `goal_hash_` and `quality_`
+    // recorded.
+    //
     // On ANY violation (or any other failure, e.g. std::bad_alloc) the
-    // constructor DOES NOT THROW: it clears every member, writes the reason
-    // to std::clog ("clause: construction failed: <message>") and returns
-    // normally. The result is the empty / invalid clause, so the caller
-    // checks the outcome with
-    //     clause c(atoms, inequalities, equalities, goal);
+    // constructor DOES NOT THROW: it clears every member (the quality
+    // included), writes the reason to std::clog ("clause: construction
+    // failed: <message>") and returns normally. The result is the empty /
+    // invalid clause, so the caller checks the outcome with
+    //     clause c(atoms, inequalities, equalities, goal, quality);
     //     if (!c) { /* construction failed, reason is on std::clog */ }
     //
     // About hash collisions: the clause only ever sees predicate HASHES,
@@ -271,12 +288,15 @@ public:
     clause(const std::map<predicate, std::uint32_t>& predicates,
            const std::set<variable_pair>& inequalities,
            const std::set<variable_pair>& equalities,
-           std::uint64_t goal_hash);
+           std::uint64_t goal_hash,
+           double quality);
 
     // Copy and move: member-wise, which is correct because every member is
-    // a value type (vectors, equinox maps/sets, integers). equinox::map and
-    // equinox::set already provide copy and move operations; a moved-from
-    // clause is left with empty members, i.e. INVALID.
+    // a value type (vectors, equinox maps/sets, integers, a double).
+    // equinox::map and equinox::set already provide copy and move
+    // operations; a moved-from clause is left with empty containers, i.e.
+    // INVALID (its `quality_`, being a plain number, is merely copied and
+    // is meaningless once the clause is invalid).
     clause(const clause&) = default;
     clause& operator=(const clause&) = default;
     clause(clause&&) = default;
@@ -300,7 +320,7 @@ public:
     // ===================================================================
     //
     //  --------------------------------------------------------------------
-    //  Binary format, version 1
+    //  Binary format, version 2
     //  --------------------------------------------------------------------
     //
     //  The complete record is laid out as:
@@ -308,7 +328,7 @@ public:
     //      magic bytes              "EQUINOX-CLAUSE"   (14 bytes, no NUL)
     //      uint8                    writer endianness (endianness enum
     //                               value, see serialization.hpp)
-    //      uint32                   format version (1)
+    //      uint32                   format version (2)
     //      uint64                   payload size, in bytes
     //      byte[payload size]       serialized clause payload
     //      byte[32]                 SHA-256 digest of the payload
@@ -321,6 +341,8 @@ public:
     //  uint64, every other integer is as shown):
     //
     //      uint64   goal_hash_
+    //      float64  quality_   (the 8 bytes of the IEEE 754 binary64
+    //                           value, in native byte order)
     //      uint64   N = args_.size()
     //      uint32   args_[0 .. N-1]
     //      uint64   P = predicates_.size()
@@ -334,6 +356,10 @@ public:
     //               K times: uint64 predicate hash, uint32 index into args_
     //      uint64   Q = inequalities_.size()
     //      Q times: uint32 var1, uint32 var2   (var1 < var2)
+    //
+    //  Version 2 differs from version 1 only by the `quality_` field. A
+    //  version 1 record carries no quality, so it cannot describe a valid
+    //  clause any more and is rejected by read() (version mismatch).
     //
     //  The SHA-256 digest detects accidental corruption (truncation, bit
     //  flips). It is NOT a defence against a deliberate attacker, who can
@@ -368,11 +394,13 @@ public:
     //   - the stream ends early or the magic bytes differ;
     //   - the record was written with a different byte order than this
     //     machine's (such records are rejected, not byte-swapped);
-    //   - the format version is not 1;
+    //   - the format version is not 2;
     //   - the SHA-256 digest does not match the payload;
     //   - the payload is truncated, has trailing bytes, or any count in it
     //     is impossible;
-    //   - the decoded data breaks a clause invariant: an invalid variable,
+    //   - the decoded data breaks a clause invariant: a quality that is
+    //     not a positive real number (NaN, infinite, zero or negative), an
+    //     invalid variable,
     //     atoms that do not tile `args_` exactly, an index that does not
     //     point at its variable, a goal that does not occur exactly once,
     //     an inequality that is not canonical, and so on.
@@ -441,14 +469,18 @@ private:
     void check_goal_(const std::map<predicate, std::uint32_t>& predicates,
                      std::uint64_t goal_hash) const;
 
-    // Step 3: checks that all variables of both constraint sets are valid
+    // Step 3: checks that `quality` is a positive real number (finite and
+    // strictly greater than zero).
+    void check_quality_(double quality) const;
+
+    // Step 4: checks that all variables of both constraint sets are valid
     // and occur in at least one atom.
     void check_constraint_variables_(
         const std::map<predicate, std::uint32_t>& predicates,
         const std::set<variable_pair>& inequalities,
         const std::set<variable_pair>& equalities) const;
 
-    // Steps 4-6: finds the equality classes (union-find), rejects
+    // Steps 5-7: finds the equality classes (union-find), rejects
     // contradictions, substitutes representatives and fills `inequalities_`.
     // Returns the atoms with their variables already substituted, in the
     // order they must be flattened.
@@ -457,7 +489,7 @@ private:
         const std::set<variable_pair>& inequalities,
         const std::set<variable_pair>& equalities);
 
-    // Step 7: flattens the (already substituted) atoms into `args_` and
+    // Step 8: flattens the (already substituted) atoms into `args_` and
     // builds `predicates_` and `variables_`.
     void build_indexes_(const std::vector<predicate>& atoms);
 
@@ -467,6 +499,14 @@ private:
     // (undefined / constant / both flags / zero identity), ready to be put
     // into a validation_error message.
     static const char* argument_problem_(std::uint32_t arg) noexcept;
+
+    // Classifies a quality value. Returns nullptr when `quality` is a
+    // positive real number (finite and strictly greater than zero);
+    // otherwise returns a short static text saying what is wrong (NaN /
+    // infinite / not positive), ready to be put into a validation_error
+    // message or into the reason of a failed read(). Used by both the
+    // constructor (check_quality_) and the validation of decoded data.
+    static const char* quality_problem_(double quality) noexcept;
 
     // Serialization helpers (see write() / read() above).
     //
@@ -516,6 +556,14 @@ private:
     // The hash (`predicate::type`) of the goal predicate this clause is
     // for. Exactly one atom in `args_` carries it.
     std::uint64_t goal_hash_ = 0;
+
+    // The quality `q` of the clause: a positive real number (finite and
+    // strictly greater than zero), supplied to the constructor and never
+    // modified afterwards. It is 0.0 in an empty (invalid) clause, which is
+    // the one state in which it is NOT positive; a valid clause always
+    // holds a positive value here. It is written and read as part of the
+    // serialized record, right after `goal_hash_`.
+    double quality_ = 0.0;
 
     // The arguments of ALL atoms, concatenated in atom order. Example:
     //     father(1, 2), mother(8, 4)   ->   args_ = { 1, 2, 8, 4 }
