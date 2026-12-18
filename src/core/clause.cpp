@@ -11,7 +11,7 @@
 //      validation_error).
 //   3. The constructor, which only strings the steps together.
 //   4. One function per constructor step (check_*, resolve_*, build_*).
-//   5. clear_, operator bool and argument_problem_.
+//   5. clear_, operator bool, goal_hash() and argument_problem_.
 
 #include <clause.hpp>
 
@@ -641,6 +641,13 @@ void clause::clear_() noexcept {
 // one argument, so a non-empty `args_` is exactly "valid".
 clause::operator bool() const noexcept {
     return !args_.empty();
+}
+
+// Plain getter. `goal_hash_` is only ever set after every construction step
+// succeeded (or by a successful read()), and clear_() resets it to 0, so an
+// invalid clause reports 0 without any special case here.
+std::uint64_t clause::goal_hash() const noexcept {
+    return goal_hash_;
 }
 
 // Decides whether `arg` is a valid VARIABLE. The layout of an argument is:

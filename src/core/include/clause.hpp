@@ -316,6 +316,21 @@ public:
     explicit operator bool() const noexcept;
 
     // ===================================================================
+    // Goal
+    // ===================================================================
+
+    // The FNV-1a hash of the GOAL predicate: the predicate this clause is
+    // a rule for, exactly the `goal_hash` that was given to the constructor
+    // (or read back from a serialized record). It is what lets code that
+    // handles many clauses (an ensemble, a thinker) tell which goal a clause
+    // belongs to without running it.
+    //
+    // For an INVALID clause (default constructed, failed construction, moved
+    // from) it returns 0. Do NOT use `goal_hash() == 0` as a validity test:
+    // 0 is also a legal hash value. Test validity with `operator bool`.
+    std::uint64_t goal_hash() const noexcept;
+
+    // ===================================================================
     // Serialization
     // ===================================================================
     //
