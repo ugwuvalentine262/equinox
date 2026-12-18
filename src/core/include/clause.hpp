@@ -67,6 +67,7 @@
 #define EQUINOX_CLAUSE_HPP
 
 #include <cstdint>    // std::uint32_t, std::uint64_t
+#include <iosfwd>     // std::istream, std::ostream (declarations only)
 #include <map>        // std::map   (constructor input: atoms + their age)
 #include <set>        // std::set   (constructor input: constraint pairs)
 #include <stdexcept>  // std::runtime_error (base of validation_error)
@@ -156,8 +157,14 @@ public:
     // -------------------------------------------------------------------
     // validation_error
     //
-    // Thrown by the constructor when ANY rule is violated. what() returns
-    // the human-readable message that says which rule was broken.
+    // The exception used INSIDE the constructor's validation steps to
+    // report a broken rule. what() returns the human-readable message that
+    // says which rule was broken.
+    //
+    // The constructor catches it itself: it logs the message to std::clog
+    // and leaves the clause empty (see the constructor). It therefore never
+    // reaches the caller of the constructor; the caller detects failure
+    // with `if (!c)`.
     //
     // Deriving from std::runtime_error means it can also be caught as a
     // std::exception, and the message storage is handled for us.
@@ -248,11 +255,19 @@ public:
     //     operator<), and the two index maps (`predicates_`, `variables_`)
     //     are built.
     //
-    // On ANY violation: every member is cleared (so the clause is the empty
-    // / invalid state) and a validation_error carrying the message is
-    // thrown. (Because a constructor that throws never yields an object,
-    // the clearing matters only for the internal helpers' consistency; the
-    // observable effect is the exception.)
+    // On ANY violation (or any other failure, e.g. std::bad_alloc) the
+    // constructor DOES NOT THROW: it clears every member, writes the reason
+    // to std::clog ("clause: construction failed: <message>") and returns
+    // normally. The result is the empty / invalid clause, so the caller
+    // checks the outcome with
+    //     clause c(atoms, inequalities, equalities, goal);
+    //     if (!c) { /* construction failed, reason is on std::clog */ }
+    //
+    // About hash collisions: the clause only ever sees predicate HASHES,
+    // never names, so it cannot tell two different names with the same
+    // hash apart (a collision shows up at most as an arity mismatch).
+    // Detecting collisions is the job of the code that knows the names
+    // (state does it).
     clause(const std::map<predicate, std::uint32_t>& predicates,
            const std::set<variable_pair>& inequalities,
            const std::set<variable_pair>& equalities,
@@ -279,6 +294,105 @@ public:
     // `explicit` means it works in `if (c)`, `!c`, `c && ...` but does not
     // silently convert to bool in arithmetic or overload resolution.
     explicit operator bool() const noexcept;
+
+    // ===================================================================
+    // Serialization
+    // ===================================================================
+    //
+    //  --------------------------------------------------------------------
+    //  Binary format, version 1
+    //  --------------------------------------------------------------------
+    //
+    //  The complete record is laid out as:
+    //
+    //      magic bytes              "EQUINOX-CLAUSE"   (14 bytes, no NUL)
+    //      uint8                    writer endianness (endianness enum
+    //                               value, see serialization.hpp)
+    //      uint32                   format version (1)
+    //      uint64                   payload size, in bytes
+    //      byte[payload size]       serialized clause payload
+    //      byte[32]                 SHA-256 digest of the payload
+    //
+    //  Every multi-byte field after the endianness byte is written in the
+    //  NATIVE byte order of the writer. The endianness byte is checked
+    //  BEFORE any of them is interpreted.
+    //
+    //  The payload holds every data member, in this order (all counts are
+    //  uint64, every other integer is as shown):
+    //
+    //      uint64   goal_hash_
+    //      uint64   N = args_.size()
+    //      uint32   args_[0 .. N-1]
+    //      uint64   P = predicates_.size()
+    //      P times: uint64 predicate hash
+    //               uint32 arity
+    //               uint64 K = number of occurrences
+    //               uint32 starts[0 .. K-1]
+    //      uint64   V = variables_.size()
+    //      V times: uint32 variable
+    //               uint64 K = number of occurrences
+    //               K times: uint64 predicate hash, uint32 index into args_
+    //      uint64   Q = inequalities_.size()
+    //      Q times: uint32 var1, uint32 var2   (var1 < var2)
+    //
+    //  The SHA-256 digest detects accidental corruption (truncation, bit
+    //  flips). It is NOT a defence against a deliberate attacker, who can
+    //  recompute it, so read() ALSO re-validates the decoded data (see
+    //  read()).
+
+    // Writes the data members of the clause to the specified output
+    // stream, as one record in the format above.
+    //
+    // Returns true iff the whole record was handed to the stream and the
+    // stream is still good afterwards.
+    //
+    // BINARY STREAMS: the record is raw bytes, so the stream MUST be
+    // opened in binary mode (std::ios::binary for std::ofstream /
+    // std::fstream). In text mode some platforms (notably Windows)
+    // translate '\n' bytes into "\r\n" while writing, which silently
+    // corrupts the record. std::ostringstream and std::cout-like streams
+    // on POSIX systems are unaffected, but binary mode is still the rule.
+    //
+    // An EMPTY (invalid) clause is not written: it could never be read
+    // back as a valid clause, so write() returns false and writes nothing.
+    // The record is first assembled in memory and then sent with a single
+    // write call, so a failure while building it never leaves half a
+    // record in the stream.
+    bool write(std::ostream&) const;
+
+    // Reads the data members from the specified input stream, replacing
+    // the current contents of this clause.
+    //
+    // Returns true iff the operation completed successfully. It fails
+    // (returns false) when:
+    //   - the stream ends early or the magic bytes differ;
+    //   - the record was written with a different byte order than this
+    //     machine's (such records are rejected, not byte-swapped);
+    //   - the format version is not 1;
+    //   - the SHA-256 digest does not match the payload;
+    //   - the payload is truncated, has trailing bytes, or any count in it
+    //     is impossible;
+    //   - the decoded data breaks a clause invariant: an invalid variable,
+    //     atoms that do not tile `args_` exactly, an index that does not
+    //     point at its variable, a goal that does not occur exactly once,
+    //     an inequality that is not canonical, and so on.
+    //
+    // On failure this clause is left EMPTY (invalid) and the reason is
+    // reported on std::clog. On success the previous contents are
+    // replaced. The function never throws: allocation failures and other
+    // exceptions are caught and reported as failure.
+    //
+    // BINARY STREAMS: the stream MUST be opened in binary mode
+    // (std::ios::binary for std::ifstream / std::fstream), for the same
+    // reason as in write(): text mode can translate line endings and alter
+    // the bytes. A record altered that way is rejected by the digest check,
+    // but it cannot be recovered.
+    //
+    // Only the bytes of ONE record are consumed, so several records can
+    // follow each other in the same stream. After a FAILED read the
+    // position of the stream is unspecified, so a later record in the same
+    // stream cannot be located again.
+    bool read(std::istream&);
 
 private:
     // ===================================================================
@@ -314,8 +428,9 @@ private:
     // ===================================================================
     //
     // Declared here only so that clause.cpp has a clear structure. Each one
-    // throws validation_error on failure; the constructor catches nothing:
-    // it calls clear_() and rethrows (see the constructor description).
+    // throws validation_error on failure. The constructor is the only
+    // caller: it catches everything, calls clear_(), logs the message to
+    // std::clog and returns (see the constructor description).
 
     // Step 1: validates the atoms (non-empty, arity >= 1, variables only,
     // consistent arity per `type`).
@@ -352,6 +467,23 @@ private:
     // (undefined / constant / both flags / zero identity), ready to be put
     // into a validation_error message.
     static const char* argument_problem_(std::uint32_t arg) noexcept;
+
+    // Serialization helpers (see write() / read() above).
+    //
+    // encode_ appends the payload bytes (everything between the payload
+    // size and the digest) to `payload`.
+    void encode_(std::vector<unsigned char>& payload) const;
+
+    // load_ reads and checks one complete record from `in` into *this,
+    // which must be empty. On failure it stores the reason in `reason`
+    // and returns false; *this may then be half filled (read() discards
+    // it).
+    bool load_(std::istream& in, std::string& reason);
+
+    // decode_ parses the payload into *this and then validates every
+    // clause invariant on the result. Same failure convention as load_.
+    bool decode_(const std::vector<unsigned char>& payload,
+                 std::string& reason);
 
     // Resets EVERY member to its empty state (the invalid clause).
     void clear_() noexcept;
