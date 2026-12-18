@@ -47,7 +47,6 @@ add_library(equinox-core STATIC
     # ---- learning side ---------------------------------------------------
     learner/boost.cpp
     learner/clause.cpp
-    learner/objective.cpp
 
     # ---- prediction side -------------------------------------------------
     thinker/boost.cpp
