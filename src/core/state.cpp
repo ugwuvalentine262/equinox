@@ -100,8 +100,8 @@ std::string collision_message(const std::string& first,
 //   * decimals such as 2.0 or 2.5 (nlohmann stores them as floating point),
 //   * anything that is not a number (string, bool, null, array, object),
 //   * zero and negative integers.
-// It does NOT check an upper limit; the caller checks that the value fits
-// in 32 bits.
+// It does NOT check an upper limit; the caller checks that the value is at
+// most state::max_arg (0x3fffffff, i.e. it fits in 30 bits).
 std::uint64_t positive_integer(const nlohmann::json& value,
                                const std::string& what) {
     // nlohmann holds a number as a double when it is written with a
@@ -256,8 +256,12 @@ void report_failure() {
 }
 
 // Reads ONE tuple (one occurrence of a predicate), validates it and returns
-// its values.
-//   tuple          : the JSON value; it must be an array of positive integers,
+// its values, ALREADY TAGGED AS CONSTANTS: every returned value is the
+// original number with state::constant_flag (bit 30) set. Bit 31 (the
+// variable flag) is never set, because the validated numbers are at most
+// 0x3fffffff and so cannot reach it.
+//   tuple          : the JSON value; it must be an array of integers in
+//                    (0, 0x3fffffff],
 //   name           : the predicate name (only used in messages),
 //   index          : 0-based position of the tuple in the predicate's list
 //                    (only used in messages),
@@ -311,21 +315,27 @@ std::vector<state::arg_type> read_tuple(const nlohmann::json& tuple,
         // rejected inside positive_integer).
         const std::uint64_t v = positive_integer(element, what);
 
-        // Arguments are stored as std::uint32_t, so anything larger is
-        // rejected instead of being silently truncated.
+        // Valid arguments lie in (0, 0x3fffffff]: only 30 bits are available
+        // for the value, because bit 30 is the constant flag and bit 31 the
+        // variable flag. A larger number would overlap the flag bits (it
+        // could even look like a variable), so it is rejected instead of
+        // being silently truncated or corrupted. (Zero and negatives were
+        // already rejected by positive_integer.)
         // `(std::numeric_limits<T>::max)()` is written with extra
         // parentheses on purpose: on Windows <windows.h> defines a function-
         // like macro called `max`, and the parentheses stop the macro from
         // expanding there. It is harmless everywhere else.
-        constexpr std::uint64_t kMaxArg =
-            (std::numeric_limits<state::arg_type>::max)();
+        constexpr std::uint64_t kMaxArg = state::max_arg;  // 0x3fffffff
         if (v > kMaxArg) {
             fail(what + " is too large: " + std::to_string(v) +
                  " exceeds the maximum of " + std::to_string(kMaxArg));
         }
 
-        // Safe narrowing: v is known to fit in 32 bits.
-        values.push_back(static_cast<state::arg_type>(v));
+        // Safe narrowing: v is known to fit in 30 bits, so bits 30 and 31 of
+        // the 32-bit result are 0 before the tag is added. Then bit 30 is
+        // set to mark the argument as a constant; bit 31 (variable) stays
+        // clear, as it must for a state.
+        values.push_back(state::make_constant(static_cast<state::arg_type>(v)));
         ++position;
     }
     return values;
@@ -487,6 +497,10 @@ void state::load_(const nlohmann::json& json) {
         //    read; that tuple then fixes the arity for all the others.
         predicate_data data;
 
+        // (The tuples handled below hold TAGGED values, i.e. with
+        // state::constant_flag set. Two tuples are equal exactly when their
+        // plain values are equal, because every value carries the same tag.)
+        //
         // Tuples already seen for THIS predicate, each mapped to the JSON
         // list index at which it FIRST appeared. Used only to detect
         // duplicates (and to say where the original is in the log message)
@@ -544,7 +558,8 @@ void state::load_(const nlohmann::json& json) {
                 continue;  // do not store this occurrence
             }
 
-            // Append the tuple's values to the flat vector. After this the
+            // Append the tuple's values to the flat vector (they are already
+            // tagged with the constant flag by read_tuple). After this the
             // occurrence just added occupies the last `arity` slots.
             data.args.insert(data.args.end(), tuple.begin(), tuple.end());
         }
@@ -554,14 +569,17 @@ void state::load_(const nlohmann::json& json) {
         //   ignored (first one: father(1, 2) at list index 5, same as list
         //   index 0)
         // The indices are 0-based positions in the predicate's JSON list, so
-        // both copies can be found in the input.
+        // both copies can be found in the input. The tuple is printed as it
+        // was written in the JSON: the constant flag is removed again with
+        // state::value_of().
         if (duplicate_count > 0) {
             std::clog << "[equinox::state] predicate \"" << name << "\": "
                       << duplicate_count << " duplicate tuple(s) ignored "
                       << "(first one: " << name << '(';
             for (std::size_t i = 0; i < first_duplicate.size(); ++i) {
                 // Separator before every value except the first.
-                std::clog << (i == 0 ? "" : ", ") << first_duplicate[i];
+                std::clog << (i == 0 ? "" : ", ")
+                          << value_of(first_duplicate[i]);
             }
             std::clog << ") at list index " << first_duplicate_index
                       << ", same as list index " << first_original_index
@@ -612,7 +630,9 @@ void state::load_(const nlohmann::json& json) {
         // occurrence slot / arity, at argument position slot % arity.
         for (std::size_t slot = 0; slot < data.args.size(); ++slot) {
             // Record "value args[slot] is at index `slot`" for the set that
-            // belongs to this argument position.
+            // belongs to this argument position. args[slot] is the TAGGED
+            // value (constant_flag set), so the index holds tagged values
+            // too; lookups must probe with state::make_constant(v).
             // `slot` is narrowed to the 32-bit index_type; the size check
             // above guarantees it fits.
             staging[slot % arity].push_back(
@@ -630,6 +650,8 @@ void state::load_(const nlohmann::json& json) {
             data.position_index.emplace_back(std::move(entries));
         }
 
+        // Every value in `data` (args and position_index) now has bit 30
+        // set and bit 31 clear: the state contains constants only.
         // 8. Store the finished record. Both arguments are rvalues so the
         //    map's move overload is chosen and the vectors are not copied
         //    (the sets inside position_index are movable too). The key

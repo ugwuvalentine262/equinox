@@ -5,8 +5,21 @@
 //     father(1, 2)  AND  father(3, 4)  AND  tall(1)
 //
 // where every predicate (father, tall, ...) is applied to a NON-EMPTY list of
-// constants. Constants are represented by positive integers, so the textbook
-// fact father(john, mary) is stored as something like father(1, 2).
+// constants. In the JSON, constants are written as positive integers, so the
+// textbook fact father(john, mary) is written as something like father(1, 2).
+//
+// Constant flag
+// -------------
+// Inside the state, every argument carries a TAG in its two highest bits
+// (see constant_flag / variable_flag below):
+//     bit 31 (0x80000000)  = "this argument is a variable"
+//     bit 30 (0x40000000)  = "this argument is a constant"
+//     bits 0..29           = the value (1 ... 0x3fffffff)
+// Facts in a state are ground (they contain no variables), so every argument
+// stored in a state has bit 30 SET and bit 31 CLEAR. The JSON values are
+// therefore limited to the 30-bit range (0, 0x3fffffff]: a bigger value would
+// overlap the tag bits. The tag is added when the value is stored (in the args
+// vector AND in the position index) and is NOT part of the JSON.
 //
 // This header only DECLARES things. Everything is implemented in state.cpp.
 //
@@ -30,9 +43,10 @@
 // JSON format
 // -----------
 // A JSON object mapping predicate name -> list of argument tuples. Every
-// tuple of a predicate must be a non-empty array of positive integers (each
-// fitting in std::uint32_t), and all tuples of one predicate must have the
-// same length.
+// tuple of a predicate must be a non-empty array of integers in the range
+// (0, 0x3fffffff] (that is 1 ... 1073741823; they fit in 30 bits, because the
+// two highest bits of the 32-bit storage are reserved for the constant/
+// variable tags), and all tuples of one predicate must have the same length.
 //
 //     { "father": [[1, 2], [3, 4]], "tall": [[1]] }
 //
@@ -91,9 +105,62 @@ public:
     // are never stored.
     using hash_type = std::uint64_t;
 
-    // Type of one argument (a "constant") of a predicate occurrence.
-    // Valid values are 1 ... std::numeric_limits<std::uint32_t>::max().
+    // Type of one argument of a predicate occurrence, AS STORED in the state:
+    // a 30-bit value (1 ... max_arg) plus the tag bits described below. For
+    // arguments stored in a state bit 30 (constant_flag) is always set and
+    // bit 31 (variable_flag) is always clear.
     using arg_type = std::uint32_t;
+
+    // ---------------------------------------------------------------
+    // Argument tag bits
+    // ---------------------------------------------------------------
+    //
+    //   bit : 31 30 29 ........................ 0
+    //          V  C  <------ 30-bit value ------>
+    //
+    // Largest value that can be written in the JSON: all 30 value bits set.
+    // Valid JSON arguments are 1 ... max_arg (0 is not allowed).
+    static constexpr arg_type max_arg = 0x3fffffffu;
+
+    // Bit 30: set on every argument that is a CONSTANT. The state sets it on
+    // every value it stores, so father(1, 2) is stored as the two values
+    // (constant_flag | 1) and (constant_flag | 2).
+    static constexpr arg_type constant_flag = 0x40000000u;
+
+    // Bit 31: marks an argument as a VARIABLE. Variables never occur in a
+    // state (its facts are ground), so this bit must NOT be set on anything
+    // stored here; it is declared for the code that handles patterns with
+    // variables (for example clauses) so both sides use the same encoding.
+    static constexpr arg_type variable_flag = 0x80000000u;
+
+    // The two flags and the value bits do not overlap, and together cover
+    // all 32 bits.
+    static_assert((max_arg & constant_flag) == 0 &&
+                  (max_arg & variable_flag) == 0 &&
+                  (constant_flag & variable_flag) == 0 &&
+                  (max_arg | constant_flag | variable_flag) == 0xffffffffu,
+                  "value bits and tag bits must be disjoint");
+
+    // Helpers to read a stored argument back. They are constexpr and
+    // noexcept, so they cost nothing at run time.
+    // True when bit 30 is set (the argument is a constant).
+    static constexpr bool is_constant(arg_type a) noexcept {
+        return (a & constant_flag) != 0;
+    }
+    // True when bit 31 is set (the argument is a variable).
+    static constexpr bool is_variable(arg_type a) noexcept {
+        return (a & variable_flag) != 0;
+    }
+    // The 30-bit value without the tag bits (1 ... max_arg for a stored
+    // constant).
+    static constexpr arg_type value_of(arg_type a) noexcept {
+        return a & max_arg;
+    }
+    // Turns a plain value (1 ... max_arg) into its stored constant form by
+    // setting bit 30. The caller must have checked the range.
+    static constexpr arg_type make_constant(arg_type value) noexcept {
+        return value | constant_flag;
+    }
 
     // Type of an index into predicate_data::args (see indexed_arg). 32 bits
     // keep every index entry at 8 bytes instead of 16, at the price of a
@@ -138,6 +205,9 @@ public:
     // One entry of the per-position index (see predicate_data below): "the
     // value `arg` sits at index `index` of the flat args vector".
     //
+    // `arg` is the STORED argument, i.e. with constant_flag (bit 30) set, so
+    // to look a plain value v up, probe with make_constant(v), not with v.
+    //
     // `index` is the position of the argument ITSELF inside predicate_data::
     // args (as an index_type, i.e. 32 bits), i.e. k * arity + position for
     // the k-th occurrence and the
@@ -147,7 +217,8 @@ public:
     //     argument position   = index % arity
     //     occurrence start    = k * arity        (= index - position)
     struct indexed_arg {
-        arg_type   arg;    // the constant stored at that place
+        arg_type   arg;    // the argument stored at that place, tag included
+                           // (bit 30 set, bit 31 clear)
         index_type index;  // where it is in predicate_data::args
 
         // Strict weak ordering used by equinox::set (through the default
@@ -168,14 +239,16 @@ public:
     // first tuple in the JSON (always >= 1 for a stored predicate).
     //
     // 1) `args` : the facts. A flat vector holding all occurrences back to
-    //    back, each one taking exactly `arity` consecutive slots. Example
-    //    with arity == 2 and three occurrences father(1,2), father(3,4),
-    //    father(1,5):
+    //    back, each one taking exactly `arity` consecutive slots. Every
+    //    stored value has constant_flag (bit 30) set. Below, C stands for
+    //    constant_flag (0x40000000) and C|n for "the value n with the flag
+    //    set". Example with arity == 2 and three occurrences father(1,2),
+    //    father(3,4), father(1,5):
     //
-    //        index :  0  1   2  3   4  5
-    //        args  = {1, 2,  3, 4,  1, 5}
-    //                 ^^^^   ^^^^   ^^^^
-    //               occ. 0  occ. 1  occ. 2
+    //        index :  0    1      2    3      4    5
+    //        args  = {C|1, C|2,  C|3, C|4,  C|1, C|5}
+    //                 ^^^^^^^^^  ^^^^^^^^^  ^^^^^^^^^
+    //                  occ. 0     occ. 1     occ. 2
     //
     //    Occurrence k occupies args[k*arity] ... args[k*arity + arity - 1].
     //    The order of the occurrences carries no meaning.
@@ -187,15 +260,19 @@ public:
     //    cost is O(n log n) in the number of occurrences.) For the example
     //    above:
     //
-    //        position_index[0] = { (1,0), (1,4), (3,2) }   // first arguments
-    //        position_index[1] = { (2,1), (4,3), (5,5) }   // second arguments
+    //        position_index[0] = { (C|1,0), (C|1,4), (C|3,2) }  // first args
+    //        position_index[1] = { (C|2,1), (C|4,3), (C|5,5) }  // second args
+    //
+    //    The entries hold the TAGGED values (arg includes constant_flag),
+    //    exactly like `args`; the order is the same as for plain values,
+    //    because every value has the same tag bits.
     //
     //    Purpose: unification with variables. For a pattern such as
     //    father(1, X) you look in position_index[0] for the entries whose
-    //    arg == 1 (a contiguous range, found by binary search with the
+    //    arg == C|1 (a contiguous range, found by binary search with the
     //    set's lower_bound()/upper_bound()) and obtain the candidate
     //    occurrences directly, without scanning every tuple. With the probe
-    //    value v:
+    //    value v = make_constant(1):
     //        first = set.lower_bound(indexed_arg{v, 0});
     //        last  = set.upper_bound(indexed_arg{v, UINT32_MAX});
     //    every entry in [first, last) has arg == v.
