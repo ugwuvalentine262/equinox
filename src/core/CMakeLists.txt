@@ -12,7 +12,7 @@
 #
 #    include/              public headers (what the programs #include)
 #      boost.hpp             the boosting MODEL container
-#      dataset.hpp, decision_tree.hpp, indexes.hpp
+#      dataset.hpp, clause.hpp, indexes.hpp
 #      learner/              headers of the LEARNING side
 #      thinker/              headers of the PREDICTION side
 #      nlohmann/json.hpp     third-party JSON header
@@ -32,7 +32,7 @@
 #  files from a static library that the program actually references, so the
 #  thinker executable does not end up containing the learner's training code.
 #
-#  Several files share a name (boost.cpp, decision_tree.cpp). That is fine
+#  Several files share a name (boost.cpp, clause.cpp). That is fine
 #  because they live in different folders; CMake keeps their object files
 #  apart. Source paths below are relative to THIS folder.
 #
@@ -41,17 +41,17 @@
 add_library(equinox-core STATIC
     # ---- shared by both sides -------------------------------------------
     dataset.cpp
-    decision_tree.cpp
+    clause.cpp
     boost.cpp
 
     # ---- learning side ---------------------------------------------------
     learner/boost.cpp
-    learner/decision_tree.cpp
+    learner/clause.cpp
     learner/objective.cpp
 
     # ---- prediction side -------------------------------------------------
     thinker/boost.cpp
-    thinker/decision_tree.cpp
+    thinker/clause.cpp
 )
 
 # Include directories
