@@ -16,8 +16,12 @@
 //      - search
 //      - contains
 //      - clear
+//      - lower_bound / upper_bound (range lookups, see below)
 //    plus a few tiny read-only helpers (size, empty, begin, end) that are
 //    needed to make `search` useful, since it returns an iterator.
+//  * Construction from many values at once (bulk constructor) costs
+//    O(n log n) instead of the O(n^2) that n separate inserts would cost.
+//  * The set is movable (cheap, no element copies), not just copyable.
 //
 // When is this a good choice?
 //  * Many more lookups than insertions.
@@ -27,9 +31,10 @@
 #ifndef EQUINOX_SET_HPP
 #define EQUINOX_SET_HPP
 
-#include <algorithm>   // std::lower_bound
+#include <algorithm>   // std::lower_bound, upper_bound, stable_sort, unique
 #include <cstddef>     // std::size_t
 #include <functional>  // std::less
+#include <type_traits> // std::is_nothrow_move_constructible, ...
 #include <utility>     // std::move
 #include <vector>      // std::vector
 
@@ -87,6 +92,69 @@ public:
         if (this != &other) {
             data_ = other.data_;
             comp_ = other.comp_;
+        }
+        return *this;
+    }
+
+    // Bulk constructor: builds a set from ANY collection of values, given in
+    // any order and possibly containing duplicates.
+    //
+    // Doing n separate insert() calls costs O(n^2) in total, because every
+    // insert shifts the elements after its position. Here the values are
+    // instead sorted once (O(n log n)) and then de-duplicated in one pass
+    // (O(n)), which is much faster for large inputs.
+    //
+    // The parameter is taken BY VALUE on purpose: pass an lvalue and it is
+    // copied, pass an rvalue (e.g. std::move(v)) and it is moved in, so the
+    // caller decides whether the original vector is kept.
+    //
+    // Duplicates: of several equivalent values the FIRST one in the input is
+    // kept, which matches insert() (an existing element wins). std::
+    // stable_sort is used so that "first" really is well defined.
+    explicit set(std::vector<T> values) {
+        // Sort according to Compare, keeping equivalent values in their
+        // original relative order.
+        std::stable_sort(values.begin(), values.end(), comp_);
+
+        // After sorting, two neighbours a, b (a before b) are equivalent
+        // exactly when !comp_(a, b) (we already know !comp_(b, a)).
+        // std::unique moves the duplicates to the end and returns where the
+        // unique range stops; erase() then cuts the duplicates off.
+        values.erase(
+            std::unique(values.begin(), values.end(),
+                        [this](const T& a, const T& b) {
+                            return !comp_(a, b);
+                        }),
+            values.end());
+
+        // Take over the finished, sorted, duplicate-free vector.
+        data_ = std::move(values);
+    }
+
+    // Move constructor: steals the other set's storage instead of copying
+    // every element. This is what lets a std::vector<set<...>> grow without
+    // copying all its sets, and lets sets be returned/moved cheaply.
+    //
+    // It is noexcept when moving the comparator cannot throw (it never does
+    // for std::less); std::vector only uses the cheap move during
+    // reallocation if the move is noexcept.
+    set(set&& other) noexcept(
+        std::is_nothrow_move_constructible<Compare>::value)
+        : data_(std::move(other.data_)), comp_(std::move(other.comp_)) {
+        // A moved-from vector is "valid but unspecified". Clearing it makes
+        // the moved-from set a well-defined EMPTY set, so its invariants
+        // (sorted, no duplicates) trivially still hold.
+        other.data_.clear();
+    }
+
+    // Move assignment: same idea as the move constructor.
+    set& operator=(set&& other) noexcept(
+        std::is_nothrow_move_assignable<Compare>::value) {
+        // Self-move check: `a = std::move(a);` must be harmless.
+        if (this != &other) {
+            data_ = std::move(other.data_);
+            comp_ = std::move(other.comp_);
+            other.data_.clear();  // leave the source as a valid empty set
         }
         return *this;
     }
@@ -164,6 +232,26 @@ public:
     // Implemented on top of search() so the logic lives in one place.
     bool contains(const T& value) const {
         return search(value) != end();
+    }
+
+    // Returns an iterator to the first element that is NOT ordered before
+    // `value` (i.e. the first element >= value), or end() if there is none.
+    // O(log n). Together with upper_bound() it gives the range of all
+    // elements equivalent to a probe value:
+    //     auto first = s.lower_bound(probe);
+    //     auto last  = s.upper_bound(probe);   // elements in [first, last)
+    // This is mainly useful when the Compare functor only looks at PART of
+    // the element, so several different elements can compare equal to the
+    // probe.
+    const_iterator lower_bound(const T& value) const {
+        return lower_bound_(value);
+    }
+
+    // Returns an iterator to the first element that is ordered AFTER
+    // `value` (i.e. the first element > value), or end() if there is none.
+    // O(log n).
+    const_iterator upper_bound(const T& value) const {
+        return std::upper_bound(data_.begin(), data_.end(), value, comp_);
     }
 
     // ---------------------------------------------------------------

@@ -14,6 +14,7 @@
 //    of keeping the data contiguous and sorted.
 //  * Keys are unique: inserting a key that is already present overwrites
 //    the value stored under that key (no second entry is created).
+//  * The map is movable (cheap, no entry copies), not just copyable.
 //  * Only the operations that were asked for are provided:
 //      - insert
 //      - search
@@ -33,6 +34,7 @@
 #include <algorithm>   // std::lower_bound
 #include <cstddef>     // std::size_t
 #include <functional>  // std::less
+#include <type_traits> // std::is_nothrow_move_constructible, ...
 #include <utility>     // std::pair, std::move
 #include <vector>      // std::vector
 
@@ -104,6 +106,31 @@ public:
         if (this != &other) {
             data_ = other.data_;
             comp_ = other.comp_;
+        }
+        return *this;
+    }
+
+    // Move constructor: steals the other map's storage instead of copying
+    // every entry. Moving a map (or an object that contains one, such as a
+    // state or a schema) is therefore cheap. noexcept as long as moving the
+    // comparator cannot throw (it never does for std::less); std::vector
+    // only moves elements during reallocation when the move is noexcept.
+    map(map&& other) noexcept(
+        std::is_nothrow_move_constructible<Compare>::value)
+        : data_(std::move(other.data_)), comp_(std::move(other.comp_)) {
+        // A moved-from vector is "valid but unspecified"; clearing it makes
+        // the moved-from map a well-defined EMPTY map.
+        other.data_.clear();
+    }
+
+    // Move assignment: same idea as the move constructor.
+    map& operator=(map&& other) noexcept(
+        std::is_nothrow_move_assignable<Compare>::value) {
+        // Self-move check: `a = std::move(a);` must be harmless.
+        if (this != &other) {
+            data_ = std::move(other.data_);
+            comp_ = std::move(other.comp_);
+            other.data_.clear();  // leave the source as a valid empty map
         }
         return *this;
     }
