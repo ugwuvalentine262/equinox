@@ -1,5 +1,6 @@
 // =========================================================================
 //  thinker/boost.cpp
+// =========================================================================
 //
 //  Implementation of equinox::boost::thinker. The specification (what each
 //  function promises, and why) is the comments in thinker/boost.hpp; the

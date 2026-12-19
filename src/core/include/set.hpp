@@ -1,4 +1,6 @@
+// =========================================================================
 // set.hpp
+// =========================================================================
 //
 // A minimal set container backed by a sorted std::vector.
 //
@@ -27,6 +29,7 @@
 //  * Many more lookups than insertions.
 //  * Small to medium element counts.
 //  * You value cache-friendly, contiguous memory.
+// =========================================================================
 
 #ifndef EQUINOX_SET_HPP
 #define EQUINOX_SET_HPP

@@ -1,4 +1,6 @@
+// =========================================================================
 // clause.cpp
+// =========================================================================
 //
 // Definitions for everything declared in clause.hpp. Read the comments of
 // clause.hpp first: they are the specification, this file is the
@@ -12,6 +14,7 @@
 //   3. The constructor, which only strings the steps together.
 //   4. One function per constructor step (check_*, resolve_*, build_*).
 //   5. clear_, operator bool, goal_hash() and argument_problem_.
+// =========================================================================
 
 #include <clause.hpp>
 

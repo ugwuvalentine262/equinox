@@ -1,4 +1,6 @@
+// =========================================================================
 // state.cpp
+// =========================================================================
 //
 // Implementation of equinox::state.
 // See state.hpp for the public description, the JSON format, the data
@@ -11,6 +13,7 @@
 //   1. Internal helpers (anonymous namespace)  - not visible to other files
 //   2. state::fnv1a                            - the hash function
 //   3. state                                   - constructors and validation
+// =========================================================================
 
 // ---- the header this file implements ---------------------------------
 #include <state.hpp>

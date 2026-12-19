@@ -1,5 +1,6 @@
 // =========================================================================
 //  thinker/clause.cpp
+// =========================================================================
 //
 //  The DEFINITIONS of equinox::clause::thinker (declared in
 //  <thinker/clause.hpp>): the prediction side of a clause.

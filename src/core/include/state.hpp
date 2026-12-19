@@ -1,4 +1,6 @@
+// =========================================================================
 // state.hpp
+// =========================================================================
 //
 // A "state" is a conjunction of first-order-logic atoms (facts), for example
 //
@@ -73,6 +75,7 @@
 // Nothing propagates out of the constructors. Use the boolean conversion
 // (`if (my_state)`) to find out whether construction produced a usable
 // object. There is deliberately no error accessor.
+// =========================================================================
 
 #ifndef EQUINOX_STATE_HPP
 #define EQUINOX_STATE_HPP

@@ -1,4 +1,6 @@
+// =========================================================================
 // map.hpp
+// =========================================================================
 //
 // A minimal key/value map container backed by a sorted std::vector.
 // This is the map counterpart of equinox::set (see set.hpp).
@@ -27,6 +29,7 @@
 //  * Many more lookups than insertions.
 //  * Small to medium entry counts.
 //  * You value cache-friendly, contiguous memory.
+// =========================================================================
 
 #ifndef EQUINOX_MAP_HPP
 #define EQUINOX_MAP_HPP

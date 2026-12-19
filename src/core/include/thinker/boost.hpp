@@ -1,5 +1,6 @@
 // =========================================================================
 //  thinker/boost.hpp
+// =========================================================================
 //
 //  equinox::boost::thinker : the PREDICTION side of a boosted ensemble of
 //  clauses.

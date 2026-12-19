@@ -1,4 +1,6 @@
+// =========================================================================
 // clause.hpp
+// =========================================================================
 //
 // The declaration of equinox::clause: a first-order-logic CLAUSE, i.e. a
 // conjunction of atoms such as
@@ -69,6 +71,7 @@
 //    has the same access rights as any member function of clause. No
 //    `friend` declaration is needed, and nothing outside clause can reach
 //    the data.)
+// =========================================================================
 
 #ifndef EQUINOX_CLAUSE_HPP
 #define EQUINOX_CLAUSE_HPP
