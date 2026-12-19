@@ -11,6 +11,7 @@
 #include <dataset.hpp>
 
 #include <cstdint>
+#include <cmath>
 #include <iostream>
 #include <map>
 #include <string>
@@ -22,23 +23,59 @@ namespace equinox {
 
 namespace {
 
-// Converts a JSON value into a state using the two input forms promised by the
-// dataset format.  An object is already parsed state JSON and can be handed to
-// state(const nlohmann::json&).  A string is JSON text for one state and must
-// use state(const std::string&) so that the string is parsed as a document,
-// rather than being mistaken for the state object itself.
-state load_sample(const nlohmann::json& encoded, std::size_t index) {
-    if (encoded.is_string()) {
-        return state(encoded.get<std::string>());
-    }
-    if (encoded.is_object()) {
-        return state(encoded);
+// Parses and validates one complete sample record.
+//
+// The wrapper is validated here rather than left to callers because dataset
+// promises that every visible sample is internally coherent. The nested
+// `state` object is then delegated to `state`, which remains the sole
+// authority for validating predicate names, tuple shapes, constants, and
+// duplicate facts.
+dataset::sample load_sample(const nlohmann::json& encoded, std::size_t index) {
+    if (!encoded.is_object()) {
+        throw dataset::validation_error(
+            "sample at index " + std::to_string(index) +
+            " must be an object containing \"state\" and \"certainty\", but a JSON " +
+            std::string(encoded.type_name()) + " was given");
     }
 
-    throw dataset::validation_error(
-        "sample at index " + std::to_string(index) +
-        " must be a state JSON object or a string containing state JSON, but " +
-        std::string("a JSON ") + encoded.type_name() + " was given");
+    const auto state_it = encoded.find("state");
+    if (state_it == encoded.end()) {
+        throw dataset::validation_error(
+            "sample at index " + std::to_string(index) +
+            " is missing the \"state\" field");
+    }
+    if (!state_it->is_object()) {
+        throw dataset::validation_error(
+            "sample at index " + std::to_string(index) +
+            " field \"state\" must be a JSON object, but a JSON " +
+            std::string(state_it->type_name()) + " was given");
+    }
+
+    const auto certainty_it = encoded.find("certainty");
+    if (certainty_it == encoded.end()) {
+        throw dataset::validation_error(
+            "sample at index " + std::to_string(index) +
+            " is missing the \"certainty\" field");
+    }
+
+    // JSON has separate integer and floating-point number categories. The
+    // dataset format deliberately requires a floating-point literal, so 0.5
+    // and 1.0 are accepted while 1, strings, booleans, and null are rejected
+    // rather than silently converted. Range and finiteness are checked next.
+    if (!certainty_it->is_number_float()) {
+        throw dataset::validation_error(
+            "sample at index " + std::to_string(index) +
+            " field \"certainty\" must be a floating-point JSON number");
+    }
+
+    const double certainty = certainty_it->get<double>();
+    if (!std::isfinite(certainty) || certainty <= 0.0 || certainty > 1.0) {
+        throw dataset::validation_error(
+            "sample at index " + std::to_string(index) +
+            " field \"certainty\" must be finite and strictly inside (0, 1]");
+    }
+
+    return dataset::sample{state(*state_it), certainty};
 }
 
 } // namespace
@@ -127,7 +164,7 @@ dataset::dataset(std::istream& in) {
             // both a state that failed its own validation and an explicitly
             // empty state, while attaching the dataset index to the useful
             // diagnostic boundary so callers can locate the bad entry.
-            if (!current) {
+            if (!current.state) {
                 throw validation_error(
                     "sample at index " + std::to_string(sample_index) +
                     " is empty and invalid; every sample must contain at least "
@@ -137,7 +174,7 @@ dataset::dataset(std::istream& in) {
             // The goal is a property of every sample, not merely of the
             // dataset's first sample.  find() returns nullptr for absence;
             // occurrences() distinguishes one occurrence from duplicates.
-            const state::predicate_data* goal = current.find(goal_hash_);
+            const state::predicate_data* goal = current.state.find(goal_hash_);
             if (goal == nullptr) {
                 throw validation_error(
                     "sample at index " + std::to_string(sample_index) +
@@ -156,7 +193,7 @@ dataset::dataset(std::istream& in) {
             // established by earlier states.  A predicate absent from a state
             // imposes no new constraint; if it appears later, its first
             // appearance establishes the shared arity.
-            for (const auto& entry : current) {
+            for (const auto& entry : current.state) {
                 const hash_type predicate_hash = entry.first;
                 const std::size_t arity = entry.second.arity;
                 const auto result = arities.emplace(predicate_hash, arity);

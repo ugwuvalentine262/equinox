@@ -9,8 +9,10 @@
 //      {
 //          "goal_predicate": "predicate-name",
 //          "samples": [
-//              { ...state JSON... },
-//              "...state JSON text..."
+//              {
+//                  "state": { ...state JSON... },
+//                  "certainty": 0.95
+//              }
 //          ]
 //      }
 //
@@ -18,9 +20,10 @@
 //  as an equinox::state and the dataset verifies the relationships that cannot
 //  be checked by one state in isolation:
 //
-//    * the goal occurs exactly once in every sample;
-//    * a predicate hash has one consistent arity in every sample in which it
-//      appears.
+//    * every sample has a state and a certainty in the interval (0, 1];
+//    * the goal occurs exactly once in every sample state;
+//    * a predicate hash has one consistent arity in every sample state in
+//      which it appears.
 //
 //  This header contains declarations and the small, read-only container API.
 //  Parsing and validation are implemented in dataset.cpp.
@@ -43,16 +46,24 @@ namespace equinox {
 
 class dataset {
 public:
-    // The dataset's element type has a domain-specific name because samples
-    // are states.  Keeping this alias public makes callers able to write
-    // dataset::sample without duplicating the underlying type.
-    using sample = state;
+    // One training example contains both its logical state and the certainty
+    // attached to that state. The parser guarantees that every publicly
+    // visible sample has a non-empty state and a finite certainty in (0, 1].
+    struct sample {
+        // The parsed and validated logical state for this example.
+        equinox::state state;
+
+        // The example certainty, strictly greater than zero and no greater
+        // than one for every sample produced by dataset parsing.
+        double certainty = 0.0;
+    };
     using hash_type = state::hash_type;
     using const_iterator = std::vector<sample>::const_iterator;
 
     // Reports malformed JSON, an invalid root shape, an invalid goal name,
-    // an invalid sample, a missing/repeated goal, or an arity conflict.  The
-    // public constructor catches this exception, clears the dataset, logs its
+    // an invalid sample state, a missing state/certainty, an invalid
+    // certainty, a missing/repeated goal, or an arity conflict. The public
+    // constructor catches this exception, clears the dataset, logs its
     // message, and returns a null/invalid dataset instead of propagating it.
     struct validation_error : public std::runtime_error {
         explicit validation_error(const std::string& message)
@@ -77,11 +88,11 @@ public:
     dataset& operator=(dataset&&) = default;
     ~dataset() = default;
 
-    // A dataset is valid exactly when it contains at least one valid, non-empty
-    // sample.  An empty "samples" array is rejected during construction, so
+    // A dataset is valid exactly when it contains at least one valid sample
+    // record. An empty "samples" array is rejected during construction, so
     // every successfully constructed dataset is non-empty and converts to
-    // true.  An empty/invalid sample is rejected as well; a sample is valid
-    // exactly when its underlying state is non-empty.
+    // true. An empty/invalid state or out-of-range certainty is rejected
+    // before the record is stored.
     explicit operator bool() const noexcept { return !samples_.empty(); }
 
     // The hash of the goal predicate string from the JSON document.
@@ -93,9 +104,11 @@ public:
     // Number of samples currently stored.
     std::size_t size() const noexcept { return samples_.size(); }
 
-    // Bounds-checked sample access.  std::vector::at() deliberately remains
+    // Bounds-checked sample access. std::vector::at() deliberately remains
     // visible in the behavior: an out-of-range index throws std::out_of_range
-    // rather than causing undefined behavior.
+    // rather than causing undefined behavior. The non-const overload preserves
+    // the original container API; callers that need invariant-preserving
+    // access should use a const dataset (or the const overload below).
     sample& operator[](std::size_t index) { return samples_.at(index); }
     const sample& operator[](std::size_t index) const {
         return samples_.at(index);
@@ -120,7 +133,8 @@ private:
     // states themselves are keyed by predicate hash.
     hash_type goal_hash_ = 0;
 
-    // Samples in exactly the order in which they appeared in the JSON array.
+    // Sample records in exactly the order in which they appeared in the JSON
+    // array. Each record contains both its parsed state and certainty.
     std::vector<sample> samples_;
 };
 
