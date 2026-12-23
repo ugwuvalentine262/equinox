@@ -50,8 +50,8 @@
 //            combined += equinox::thinker::tree(t).think(dataset_[i].state);
 //
 //    Merging adds votes and scores, so the score of a predicted tuple is its
-//    average over all the predictions of it. Trees that did not predict it do
-//    not lower that average.
+//    average over all the predictions of it, which is between 0 and 1. Trees
+//    that did not predict it do not lower that average.
 //
 //      classified:  combined.prediction_count() is not 0.
 //      correct:     combined.is_top({dataset_[i].goal}). Ties for the top
@@ -204,7 +204,8 @@ public:
 
         // The learning rate, which controls the speed of learning. It is
         // passed to each tree as equinox::learner::tree::hyperparams::learning_rate, and it
-        // scales the prediction scores in the weight update (see learn()).
+        // scales the prediction scores (each between 0 and 1) in the weight
+        // update (see learn()).
         //
         // Range: (0, DBL_MAX]. NaN and infinity are invalid.
         // Default: 1.0.
@@ -492,7 +493,8 @@ public:
     //                     : 0.0;                   // not correct
     //      Never use top_score() without the is_top() check: for a sample
     //      that is not correct it is the score of some OTHER prediction.
-    //      Tree scores are positive and have no upper limit of 1.
+    //      Scores are between 0 and 1. top_score() is an average of tree
+    //      scores, so C[i] is between 0 and 1 too.
     //
     //      The weights sum to 1. A higher certainty raises a sample's weight,
     //      and a higher C[i] lowers it, so later trees focus less on samples
