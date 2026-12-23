@@ -1,294 +1,152 @@
 // ============================================================================
-//  boost.cpp
+//  boost.hpp
 // ============================================================================
 //
-//  Implements the serialization of equinox::boost, declared in <boost.hpp>:
+//  Declares equinox::boost, the model-level container for a boosted ensemble
+//  of trees.
 //
-//      boost::write()   saves an ensemble to a binary stream
-//      boost::read()    loads an ensemble from a binary stream
+//  This type deliberately has a very small responsibility.  A tree owns
+//  the representation and validation of one learned rule; boost owns only
+//  the ordered collection of those rules and the framing needed to store
+//  several tree records next to one another.  Learning and inference are
+//  separate concerns: they belong to equinox::learner::boost and
+//  equinox::thinker::boost, classes in the namespaces equinox::learner and
+//  equinox::thinker.
 //
-//  Everything else in the class (the constructors, the assignments, the
-//  destructor and operator bool) is defaulted or defined in the header, so
-//  there is nothing to write for it here.
-//
-//  THE RECORD
-//
-//      +-------------------------+-----------+----------------------------+
-//      | part                    | size      | written by                 |
-//      +-------------------------+-----------+----------------------------+
-//      | "EQUINOX-BOOST-START"   | 19 bytes  | this file                  |
-//      | number of trees         | 8 bytes   | this file                  |
-//      | tree 0, tree 1, ...     | varies    | equinox::tree::write()     |
-//      | "EQUINOX-BOOST-END"     | 17 bytes  | this file                  |
-//      +-------------------------+-----------+----------------------------+
-//
-//  An empty ensemble is valid. Its record is the start marker, a count of 0
-//  and the end marker: 19 + 8 + 17 = 44 bytes.
-//
-//  WHO CHECKS WHAT
-//
-//  This layer only frames a sequence of trees. Each tree record carries its
-//  own version, endianness byte and SHA-256 digest, and equinox::tree checks
-//  them. So none of those appear here.
-//
-//  BYTE ORDER
-//
-//  The tree count is written in the machine's native byte order, and the
-//  record holds no endianness marker of its own. Nothing is ever
-//  byte-swapped: a record with at least one tree cannot be read on a machine
-//  with a different byte order. read() then fails in one of two places:
-//
-//    * the misread count is impossibly large, and is rejected here; or
-//    * tree::read() sees the first tree's endianness byte, logs the mismatch
-//      and returns false.
-//
-//  (An empty record has a count of 0, which reads the same in either order.)
-//
-//  ERRORS
-//
-//  Both functions report failure by returning false, after writing the reason
-//  to std::clog. No exception leaves them because of bad data or a bad stream.
-//
-//  STREAMS
-//
-//  The caller must open file streams with std::ios::binary. Otherwise some
-//  platforms translate newline bytes and corrupt the record.
+//  Those two classes are friends of boost, so their implementations may
+//  access ensemble_ directly.
 //
 // ============================================================================
 
-#include <boost.hpp>   // equinox::boost (this also brings in equinox::tree)
+#ifndef EQUINOX_BOOST_HPP
+#define EQUINOX_BOOST_HPP
 
-#include <cstring>     // std::memcmp, to compare the markers byte by byte
-#include <exception>   // std::exception
-#include <iostream>    // std::clog, std::istream, std::ostream
-#include <sstream>     // std::ostringstream, the in-memory write buffer
-#include <string>      // std::string
-#include <utility>     // std::move
+#include <cstdint>  // std::uint64_t
+#include <iosfwd>   // std::istream, std::ostream
+#include <vector>   // std::vector
+
+#include <tree.hpp> // equinox::tree
 
 namespace equinox {
 
+namespace learner {
+class boost; // the trainer, <learner/boost.hpp>
+}
+
+namespace thinker {
+class boost; // the predictor
+}
+
 // ----------------------------------------------------------------------------
-// Private to this file
+// boost
+// ----------------------------------------------------------------------------
 //
-// Names in an unnamed namespace cannot be seen from other .cpp files, so they
-// cannot clash with names used elsewhere (tree.cpp has markers of its own).
-// ----------------------------------------------------------------------------
-namespace {
+// A boost is an ensemble of decision trees. ...
+class boost {
+public:
+    // The trees of the model, in training order.
+    typedef std::vector<tree> ensemble;
 
-// The marker that opens a boost record. It lets read() notice at once that it
-// has been given something else.
-constexpr char magic_start[] = "EQUINOX-BOOST-START";
-
-// The marker that closes a boost record. Finding it after the last tree shows
-// that the record is complete and that the count matched the trees.
-constexpr char magic_end[] = "EQUINOX-BOOST-END";
-
-// The number of bytes of each marker AS STORED. A string literal ends with a
-// hidden '\0', which sizeof counts but which is NOT serialized, hence "- 1".
-// The type is std::streamsize because that is what stream read() and write()
-// expect.
-constexpr std::streamsize magic_start_size = sizeof(magic_start) - 1;
-constexpr std::streamsize magic_end_size = sizeof(magic_end) - 1;
-
-// ----------------------------------------------------------------------------
-// read_marker
-//
-// Reads `size` bytes from `in` and tells whether they are all there and equal
-// to `marker`. Used for both the start and the end marker.
-//
-// `size` must not exceed sizeof(magic_start), the longer of the two markers,
-// because that is the size of the local buffer.
-// ----------------------------------------------------------------------------
-bool read_marker(std::istream& in, const char* marker, std::streamsize size) {
-    // Room for the longer marker. "= {}" fills it with zeros, so it never
-    // holds indeterminate values.
-    char bytes[sizeof(magic_start)] = {};
-
-    // in.read() returns the stream, which converts to false if fewer than
-    // `size` bytes were available. Because && stops at the first false
-    // operand, a truncated record is never compared.
+    // ------------------------------------------------------------------------
+    // Construction
+    // ------------------------------------------------------------------------
     //
-    // std::memcmp returns 0 when the two blocks are identical. It compares
-    // raw bytes and does not look for a terminating '\0'.
-    return in.read(bytes, size) &&
-           std::memcmp(bytes, marker, static_cast<std::size_t>(size)) == 0;
-}
+    // The default constructor creates an empty ensemble.  Empty is a useful
+    // state for a model that is about to be populated by a learner or a model
+    // that is about to receive a serialized representation through read().
+    boost() = default;
 
-} // namespace
+    // The ensemble consists entirely of value types, so the compiler's
+    // member-wise copy and move operations are exactly the desired semantics.
+    boost(const boost&) = default;
+    boost& operator=(const boost&) = default;
+    boost(boost&&) = default;
+    boost& operator=(boost&&) = default;
 
-// ----------------------------------------------------------------------------
-// write
-//
-// Writes one boost record to `out`. Returns true on success.
-//
-// The record is first assembled in memory and only then copied to `out`. If a
-// tree fails to serialize half way through, `out` has not been touched, so it
-// never receives a record that stops in the middle for that reason.
-//
-// (A failure of `out` itself during the final copy, such as a full disk, can
-// still leave part of the record behind. No buffering can prevent that.)
-//
-// It is const: the model is not changed.
-// ----------------------------------------------------------------------------
-bool boost::write(std::ostream& out) const {
-    // Everything is inside the try block, so that an allocation failure or an
-    // exception from a stream becomes a `false` result.
-    try {
-        // The in-memory stream the record is built in. Binary mode, so bytes
-        // are stored exactly as given.
-        std::ostringstream buffer(std::ios::binary);
+    ~boost() = default;
 
-        // ---- Part 1: the start marker ----
-        // write() copies raw bytes. operator<< is not used anywhere here,
-        // because it formats values as text.
-        buffer.write(magic_start, magic_start_size);
+    // ------------------------------------------------------------------------
+    // Boolean conversion
+    // ------------------------------------------------------------------------
+    //
+    // False if and only if the ensemble is empty (holds no trees).
+    explicit operator bool() const noexcept { return !ensemble_.empty(); }
 
-        // ---- Part 2: the number of trees ----
-        // Stored as exactly 64 bits, whatever the size of std::size_t on this
-        // machine. 0 is allowed.
-        const std::uint64_t count = ensemble_.size();
+    // ------------------------------------------------------------------------
+    // Serialization
+    // ------------------------------------------------------------------------
+    //
+    // The boost-level record is a start marker, a count, the tree records and
+    // an end marker:
+    //
+    //     19 bytes  "EQUINOX-BOOST-START"
+    //     uint64_t  number of trees
+    //     tree      tree record 0
+    //     tree      tree record 1
+    //     ...
+    //     17 bytes  "EQUINOX-BOOST-END"
+    //
+    // The markers are raw ASCII bytes: no terminating '\0', no length prefix
+    // and no padding.
+    //
+    // The count is written in the host's native representation.  There is no
+    // boost-level endianness marker or format version by design: the tree
+    // records already carry their own complete serialization envelope,
+    // including their version and endianness marker.  Consequently the outer
+    // layer supplies only sequence framing, while tree::read() and
+    // tree::write() remain the authority for every tree's compatibility
+    // and integrity checks.
+    //
+    // No boost-level SHA-256 digest is stored.  Adding one would duplicate
+    // integrity coverage already provided independently by every tree and
+    // would make the container responsible for details that belong to the
+    // decision tree format.
 
-        // write() takes a char pointer, so the bytes of the integer are
-        // viewed as chars. They go out in the machine's native order.
-        buffer.write(reinterpret_cast<const char*>(&count), sizeof(count));
+    // IMPLEMENTING THIS IN boost.cpp
+    //
+    // Define the markers in boost.cpp, in an anonymous namespace, not in
+    // this header:
+    //
+    //     constexpr char magic_start[] = "EQUINOX-BOOST-START";
+    //     constexpr char magic_end[] = "EQUINOX-BOOST-END";
+    //
+    // Each array ends with a '\0' that is NOT serialized, so write and
+    // compare exactly sizeof(...) - 1 bytes.
 
-        // ---- Part 3: the trees ----
-        // In vector order, which is training order. read() keeps that order.
-        // The loop does nothing for an empty ensemble.
-        for (const tree& member : ensemble_) {
-            // tree::write() writes one complete tree record. It returns false
-            // for an empty (invalid) tree or on a failure of its own.
-            if (!member.write(buffer)) {
-                // Give up. `buffer` is discarded and `out` is untouched.
-                std::clog << "boost::write: a tree could not be written\n";
-                return false;
-            }
-        }
+    // Writes the start marker, the decision tree count, every decision tree in
+    // ensemble order and the end marker.  Invalid
+    // decision trees cannot be serialized because decision tree::write() rejects them.
+    // An empty ensemble is valid: it is written with a count of 0 and reads
+    // back as an empty model.
+    // The implementation first assembles the complete model in a temporary
+    // binary stream, so a failure while building a later decision tree does not leave
+    // a partial boost record in the caller's output stream.
+    bool write(std::ostream&) const;
 
-        // ---- Part 4: the end marker ----
-        buffer.write(magic_end, magic_end_size);
+    // Reads one boost record, replacing the current ensemble only after both
+    // markers, the count and every tree have been read successfully.  A
+    // missing, truncated or different marker makes the read fail.  The stream
+    // is left positioned immediately after the end marker; this permits
+    // another serialized object to follow the model.  Bytes after that marker
+    // are therefore not treated as boost-level trailing data.
+    //
+    // A failed read leaves the existing ensemble unchanged.  Individual
+    // tree::read() calls perform their own validation and integrity checks;
+    // this function additionally verifies that the declared count can safely
+    // be represented by the host vector implementation before allocating.
+    bool read(std::istream&);
 
-        // A stream remembers that any earlier write failed, so one check here
-        // covers all the writes this function made into the buffer.
-        if (!buffer) {
-            std::clog << "boost::write: could not assemble the record\n";
-            return false;
-        }
+private:
+    // The only state owned by the model: trees in their serialized/training
+    // order.  The learner and the thinker are friends, so they can access
+    // this member directly without exposing mutable model internals through
+    // a public accessor.
+    friend class equinox::learner::boost;
+    friend class equinox::thinker::boost;
 
-        // ---- Hand the finished record to the caller's stream ----
-        // str() returns a copy of the bytes. The string may contain '\0'
-        // bytes, so it is written with its length, not as a C string.
-        const std::string record = buffer.str();
-        out.write(record.data(), static_cast<std::streamsize>(record.size()));
-
-        // Did the caller's stream accept it? (This does not flush the stream,
-        // so an error may still show up when the caller flushes or closes it.)
-        if (!out) {
-            std::clog << "boost::write: could not write to the stream\n";
-            return false;
-        }
-        return true;
-    } catch (const std::exception& error) {
-        // Standard exceptions, such as std::bad_alloc, have a message.
-        std::clog << "boost::write: " << error.what() << '\n';
-        return false;
-    } catch (...) {
-        // Anything else has no message to show.
-        std::clog << "boost::write: unknown error\n";
-        return false;
-    }
-}
-
-// ----------------------------------------------------------------------------
-// read
-//
-// Reads one boost record from `in` and replaces the ensemble with it. Returns
-// true on success.
-//
-// ALL OR NOTHING: the trees are collected in a local vector, and ensemble_ is
-// changed only after the end marker has been checked. On any failure the
-// model is exactly as it was before the call.
-//
-// The STREAM is not restored on failure: some of its bytes have been consumed.
-// On success it is left just after the end marker, so another object stored
-// after the model can be read next.
-// ----------------------------------------------------------------------------
-bool boost::read(std::istream& in) {
-    // As in write(), any exception is turned into a `false` result.
-    try {
-        // ---- Part 1: the start marker ----
-        // If it is missing or different, this is not a boost record.
-        if (!read_marker(in, magic_start, magic_start_size)) {
-            std::clog << "boost::read: missing or wrong start marker\n";
-            return false;
-        }
-
-        // ---- Part 2: the number of trees ----
-        std::uint64_t count = 0;
-
-        // Read the 8 bytes straight into the integer, in native order. The
-        // test fails if the stream ends before all 8 have arrived.
-        if (!in.read(reinterpret_cast<char*>(&count), sizeof(count))) {
-            std::clog << "boost::read: truncated tree count\n";
-            return false;
-        }
-
-        // The new trees are gathered here, not in ensemble_.
-        ensemble loaded;
-
-        // A count larger than a vector can ever hold is certainly wrong. It
-        // comes from a corrupt record, or from one written with the other
-        // byte order, whose small count reads here as an enormous number. The
-        // message names both, because the two cannot be told apart here.
-        if (count > loaded.max_size()) {
-            std::clog << "boost::read: tree count is too large (corrupt "
-                         "record, or endianness mismatch)\n";
-            return false;
-        }
-
-        // ---- Part 3: the trees ----
-        // Deliberately NO loaded.reserve(count). The count comes from the
-        // stream and nothing has verified it: a corrupt value could ask for a
-        // huge amount of memory. Instead the vector grows only as trees are
-        // actually read, and a count that is too big simply fails when the
-        // data runs out.
-        for (std::uint64_t i = 0; i < count; ++i) {
-            // A fresh, empty tree to read into.
-            tree member;
-
-            // tree::read() consumes exactly one tree record and does its own
-            // checks (magic, version, digest and validity).
-            if (!member.read(in)) {
-                // `loaded` is discarded, so ensemble_ keeps its old trees.
-                std::clog << "boost::read: could not read tree " << i << '\n';
-                return false;
-            }
-
-            // Move the tree into the list: its node and leaf vectors are
-            // handed over, not copied.
-            loaded.push_back(std::move(member));
-        }
-
-        // ---- Part 4: the end marker ----
-        // A wrong marker here means the record is damaged, for example the
-        // count is smaller than the number of trees actually stored.
-        if (!read_marker(in, magic_end, magic_end_size)) {
-            std::clog << "boost::read: missing or wrong end marker\n";
-            return false;
-        }
-
-        // ---- Success ----
-        // Every check passed: replace the old ensemble in one step. For an
-        // empty record this leaves the model empty.
-        ensemble_ = std::move(loaded);
-        return true;
-    } catch (const std::exception& error) {
-        std::clog << "boost::read: " << error.what() << '\n';
-        return false;
-    } catch (...) {
-        std::clog << "boost::read: unknown error\n";
-        return false;
-    }
-}
+    ensemble ensemble_;
+};
 
 } // namespace equinox
+
+#endif // EQUINOX_BOOST_HPP
