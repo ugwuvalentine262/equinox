@@ -5,14 +5,21 @@
 // Implementation of equinox::state.
 // See state.hpp for the public description, the JSON format, the data
 // layout of the concept and role tables and the error handling policy
-// (every constructor catches everything, clears its members and reports the
-// reason through std::clog).
+// (the JSON constructor catches everything, clears the members and reports
+// the reason through std::clog).
+//
+// The state never sees JSON TEXT: callers parse it themselves. A parsed
+// nlohmann::json no longer contains repeated keys (only the last value is
+// kept), so rejecting them, if wanted, has to happen during parsing.
+// (Repeated concept or role ENTRIES are different: they survive parsing and
+// are dropped and logged here.)
 //
 // Layout of this file
 // -------------------
 //   1. Internal helpers (anonymous namespace)  - not visible to other files
-//   2. state                                   - constructors, lookups and
-//                                                the validation/loading code
+//   2. state                                   - the constructor, lookups,
+//                                                intersections and the
+//                                                validation/loading code
 // =========================================================================
 
 // ---- the header this file implements ---------------------------------
@@ -28,7 +35,7 @@
 #include <limits>     // std::numeric_limits
 #include <map>        // std::map : scratch tables
 #include <string>     // std::string, std::to_string
-#include <utility>    // std::move, std::forward, std::pair, std::make_pair
+#include <utility>    // std::move, std::pair, std::make_pair
 #include <vector>     // std::vector
 
 namespace equinox {
@@ -221,108 +228,14 @@ void log_duplicates(const char* list_name, state::predicate_type predicate,
               << ")\n";
 }
 
-// Parses JSON from `input` (a std::istream& or a std::string) and, while
-// doing so, refuses a top-level object that contains the key "concepts" or
-// the key "roles" twice.
-//
-// Why this is needed: nlohmann::json silently keeps only the LAST value of
-// a repeated key, so once parsing is over the duplicate is undetectable.
-// We therefore watch the parse as it happens, using the parser-callback API.
-// The library calls our function for every structural event:
-//   * object_start / array_start -> a "{" or "[" was read: nesting grows,
-//   * object_end   / array_end   -> the matching closer was read: it shrinks,
-//   * key                        -> a key was read: if it sits directly in
-//                                   the top-level object (nesting == 1) and
-//                                   is "concepts" or "roles", fail when that
-//                                   key was already seen, else remember it.
-// Keys of nested objects, and any OTHER top-level key, are not looked at:
-// they are ignored by the loader anyway.
-// The callback always returns true, which means "keep this value".
-//
-// Parse errors thrown by the library itself (nlohmann::json::parse_error)
-// are not touched here; the constructors catch them.
-//
-// It is a template so one body serves both std::istream& and std::string
-// inputs; `Input&&` is a forwarding reference.
-template <typename Input>
-nlohmann::json parse_without_duplicate_keys(Input&& input) {
-    // Local shorthand for the nlohmann type.
-    using json = nlohmann::json;
-
-    // How many arrays/objects are currently open. Inside the top-level
-    // object it is exactly 1.
-    int nesting = 0;
-    // Whether the top-level object has already shown these two keys.
-    bool seen_concepts = false;
-    bool seen_roles    = false;
-
-    // A lambda capturing the three counters BY REFERENCE. They must refer to
-    // the real variables: the parser stores its callback inside a
-    // std::function which may copy it, and a copy of the counters would
-    // diverge from the originals.
-    // Parameters: nesting depth (unused; we count ourselves), the event
-    // kind, and the value concerned by the event.
-    auto callback = [&nesting, &seen_concepts, &seen_roles](
-                        int /*depth*/, json::parse_event_t event,
-                        json& parsed) -> bool {
-        switch (event) {
-        case json::parse_event_t::object_start:
-        case json::parse_event_t::array_start:
-            // Something opened.
-            ++nesting;
-            break;
-
-        case json::parse_event_t::object_end:
-        case json::parse_event_t::array_end:
-            // Something closed.
-            --nesting;
-            break;
-
-        case json::parse_event_t::key: {
-            // Only keys that sit directly in the top-level object matter.
-            if (nesting != 1) {
-                break;
-            }
-            // For a "key" event `parsed` holds the key as a JSON string;
-            // copy it out as a std::string.
-            const std::string key = parsed.get<std::string>();
-            if (key == "concepts") {
-                if (seen_concepts) {
-                    fail("duplicate key \"concepts\" in the JSON object");
-                }
-                seen_concepts = true;
-            } else if (key == "roles") {
-                if (seen_roles) {
-                    fail("duplicate key \"roles\" in the JSON object");
-                }
-                seen_roles = true;
-            }
-            break;
-        }
-
-        default:
-            // Plain values need no attention.
-            break;
-        }
-        // Keep every value; we only wanted to observe the parse.
-        return true;
-    };
-
-    // Run the real parse with our callback attached. Exceptions thrown from
-    // inside the callback (our validation_error) propagate out of parse().
-    // std::forward keeps the argument's value category (lvalue stream,
-    // lvalue/rvalue string) exactly as the caller supplied it.
-    return json::parse(std::forward<Input>(input), callback);
-}
-
-// Called from inside a `catch (...)` block of a constructor.
+// Called from inside the `catch (...)` block of the JSON constructor.
 //
 // A catch-all handler (`catch (...)`) cannot see the exception's type or
 // message. This function recovers them: `throw;` with no operand re-throws
 // the exception that is CURRENTLY being handled, and the nested try/catch
 // below then sorts it by type and prints a description to std::clog. This
-// pattern (a shared "exception dispatcher") lets all four constructors use
-// one short handler and still print a precise reason.
+// pattern (an "exception dispatcher") keeps the constructor's handler short
+// while still printing a precise reason.
 //
 // It must only be called while an exception is being handled; otherwise
 // `throw;` would terminate the program.
@@ -334,8 +247,8 @@ void report_failure() {
         std::clog << "[equinox::state] validation error: "
                   << e.what() << '\n';
     } catch (const nlohmann::json::exception& e) {
-        // Syntax errors, type errors, out-of-range errors raised by the
-        // nlohmann library. `id` is the library's numeric error code.
+        // Type errors, out-of-range errors and the like raised by the
+        // nlohmann library while the value is being read. `id` is the library's numeric error code.
         std::clog << "[equinox::state] JSON error (id " << e.id
                   << "): " << e.what() << '\n';
     } catch (const std::exception& e) {
@@ -432,66 +345,27 @@ void select_facts(const state::role_data& role,
 // 2. state
 // ===================================================================
 
-// --- constructors --------------------------------------------------
-// All four follow the same pattern:
-//     try   { parse (when needed) and load }
+// --- constructor ---------------------------------------------------
+// The only non-default constructor. The pattern is:
+//     try   { validate and load }
 //     catch { clear everything, report the reason on std::clog }
 // so a failed construction yields a null state (operator bool == false) and
-// never throws. (When a constructor body throws, the object would not exist
-// at all; catching inside the constructor is what lets us hand back a
-// "null" object instead.)
-
-state::state(std::istream& in) {
-    try {
-        // A stream that is already in a failed state (failbit or badbit set,
-        // e.g. a file that could not be opened) is refused up front.
-        // nlohmann reads the underlying buffer directly and would otherwise
-        // ignore those flags and parse the data anyway. `!in` is true when
-        // failbit or badbit is set.
-        if (!in) {
-            fail("the input stream is not in a good state "
-                 "(failbit or badbit is set)");
-        }
-
-        // Parse the stream (rejecting duplicate "concepts"/"roles" keys),
-        // then validate it and build the internal structures.
-        load_(parse_without_duplicate_keys(in));
-    } catch (...) {
-        clear_();          // leave the state completely empty
-        report_failure();  // print the reason to std::clog
-    }
-}
+// never throws. (If an exception escaped the constructor, the object would
+// not exist at all; catching it inside is what lets us hand back a "null"
+// object instead.)
 
 state::state(const nlohmann::json& json) {
     try {
-        // Already parsed: nothing to parse, only validate and build.
+        // The text was parsed by the caller, so all that is left is to check
+        // the rules and build the tables. Duplicate keys are NOT looked for:
+        // `json` no longer contains them (the caller has to reject them).
         load_(json);
     } catch (...) {
+        // load_() may have filled part of the tables before failing. Drop it
+        // all so that a half-loaded state is never visible.
         clear_();
-        report_failure();
-    }
-}
-
-state::state(const std::string& text) {
-    try {
-        // Parse the JSON text (rejecting duplicate keys), then validate.
-        load_(parse_without_duplicate_keys(text));
-    } catch (...) {
-        clear_();
-        report_failure();
-    }
-}
-
-state::state(const char* text) {
-    try {
-        // A null pointer is not a string; building a std::string from it
-        // would be undefined behaviour, so refuse it explicitly.
-        if (text == nullptr) {
-            fail("the JSON text pointer is null");
-        }
-        load_(parse_without_duplicate_keys(std::string(text)));
-    } catch (...) {
-        clear_();
+        // Still inside the handler, so the exception can be re-thrown and
+        // classified, then described on std::clog.
         report_failure();
     }
 }
@@ -500,12 +374,16 @@ state::state(const char* text) {
 
 const state::arg_vector*
 state::find_concept(predicate_type predicate) const {
+    // Return a pointer (not a copy) so that "not found" can be expressed as
+    // nullptr and a found vector costs nothing to hand out.
     // std::map::find does a binary search in the tree: O(log n).
     const auto it = concepts_.find(predicate);
     return it == concepts_.end() ? nullptr : &it->second;
 }
 
 const state::role_data* state::find_role(predicate_type predicate) const {
+    // Same idea as find_concept(), on the role table: O(log n), and nullptr
+    // when the predicate is not a role of this state.
     const auto it = roles_.find(predicate);
     return it == roles_.end() ? nullptr : &it->second;
 }
@@ -539,10 +417,14 @@ const state::arg_vector& state::intersect(const arg_vector& first,
 const state::role_intersection&
 state::intersect(const role_data& role, const arg_vector& constants,
                  bool by_subject, role_intersection& result) {
+    // Pick the index of the side to match: subjects or objects. Both are
+    // sorted by (arg, index), so select_facts() treats them alike.
     // Only the requested side is computed.
     const std::vector<indexed_arg>& index =
         by_subject ? role.subject_index : role.object_index;
+    // The helper clears `result` first, then fills its constants and facts.
     select_facts(role, index, constants, by_subject, result);
+    // Handing the same object back lets the caller use it directly.
     return result;
 }
 
@@ -550,7 +432,7 @@ state::intersect(const role_data& role, const arg_vector& constants,
 
 // Validates the whole JSON document and fills concepts_ and roles_.
 // Any rule violation is reported by throwing validation_error; the caller
-// (a constructor) catches it, clears the members and logs the message, so
+// (the JSON constructor) catches it, clears the members and logs the message, so
 // this function never needs to undo a half-finished load.
 void state::load_(const nlohmann::json& json) {
     // 1. The document must be an object with the two required keys.
@@ -652,9 +534,11 @@ void state::load_(const nlohmann::json& json) {
     }
 
     // All the constants that occur in ANY concept, sorted and unique. It is
-    // used below to check rule 5 ("every role constant appears in the
+    // used below to check rule 4 ("every role constant appears in the
     // concepts") with a binary search per constant.
     arg_vector all_constants;
+    // A constant may hold under several predicates, so the concatenation
+    // below can contain repeats until the sort + unique step.
     for (const auto& item : concepts_) {
         all_constants.insert(all_constants.end(), item.second.begin(),
                              item.second.end());
@@ -695,7 +579,7 @@ void state::load_(const nlohmann::json& json) {
         const predicate_type predicate =
             read_predicate(entry[0], "the predicate of the " + where);
 
-        // Rule 4: a predicate cannot be a concept and a role at once.
+        // Rule 3: a predicate cannot be a concept and a role at once.
         // concepts_ is complete at this point, so a lookup is enough.
         if (concepts_.find(predicate) != concepts_.end()) {
             fail("the predicate of the " + where + " (" +
@@ -710,7 +594,7 @@ void state::load_(const nlohmann::json& json) {
         const arg_type second =
             read_constant(entry[2], "the second constant of the " + where);
 
-        // Rule 5: each constant must occur at least once in the concepts
+        // Rule 4: each constant must occur at least once in the concepts
         // (under any concept predicate). all_constants is sorted, so a
         // binary search answers that.
         if (!std::binary_search(all_constants.begin(), all_constants.end(),

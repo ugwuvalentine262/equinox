@@ -44,15 +44,21 @@
 //   1. The top level is a JSON object that has the keys "concepts" and
 //      "roles"; both are arrays. Missing either key is an error. Any OTHER
 //      top-level key is silently ignored.
-//   2. "concepts" and "roles" must each appear only ONCE in the object
-//      (duplicate keys are rejected).
-//   3. "concepts" is not empty; concept entries have exactly 2 numbers and
+//   2. "concepts" is not empty; concept entries have exactly 2 numbers and
 //      role entries exactly 3.
-//   4. A predicate used in "concepts" must NOT also be used in "roles".
-//   5. Every constant that appears in "roles" must appear at least once in
+//   3. A predicate used in "concepts" must NOT also be used in "roles".
+//   4. Every constant that appears in "roles" must appear at least once in
 //      "concepts" (under ANY concept predicate).
 //
-// Duplicates are not errors: if the same concept entry [P, c] (or the same
+// Duplicate KEYS are NOT checked by the state
+// -------------------------------------------
+// The state receives an already-parsed nlohmann::json. By then a repeated
+// key such as a second "concepts" has been merged away (only the LAST value
+// survives), so it cannot be detected here. Rejecting repeated keys is the
+// job of the CALLER, while it parses the text, if it cares. Otherwise
+// nlohmann's default applies and the earlier values are simply dropped.
+//
+// Duplicate ENTRIES are a different thing and are not errors: if the same concept entry [P, c] (or the same
 // role entry [R, a, b]) is listed more than once, only one copy is kept.
 // For each predicate that had duplicates ONE summary line is written to
 // std::clog (how many were dropped, plus one example with the list
@@ -77,12 +83,12 @@
 //
 // Error handling policy
 // ---------------------
-// Every constructor catches EVERYTHING that can be thrown while it works
+// The JSON constructor catches EVERYTHING that can be thrown while it works
 // (validation_error, nlohmann::json exceptions, std::exception, ...). When
-// something goes wrong the constructor
+// something goes wrong it
 //   1. clears all members, so the object is left "null"/empty,
 //   2. writes the reason to std::clog.
-// Nothing propagates out of the constructors. Use the boolean conversion
+// Nothing propagates out of the constructor. Use the boolean conversion
 // (`if (my_state)`) to find out whether construction produced a usable
 // object. There is deliberately no error accessor.
 // =========================================================================
@@ -93,7 +99,6 @@
 // ---- standard library ------------------------------------------------
 #include <cstddef>      // std::size_t
 #include <cstdint>      // std::uint32_t
-#include <istream>      // std::istream (a constructor parameter type)
 #include <map>          // std::map (the two predicate tables)
 #include <stdexcept>    // std::runtime_error (base of validation_error)
 #include <string>       // std::string
@@ -130,7 +135,7 @@ public:
     // The exception used for every rule violation
     // ---------------------------------------------------------------
 
-    // Thrown INSIDE the constructors for every rule violation (bad JSON
+    // Thrown INSIDE the JSON constructor for every rule violation (bad JSON
     // shape, out-of-range number, constant missing from the concepts, ...)
     // and caught again there: the constructor then clears the state and logs
     // what() to std::clog. It is public so the type can be named, but code
@@ -306,26 +311,28 @@ public:
     // Creates a null state (no predicates, operator bool == false).
     state() = default;
 
-    // Reads the whole stream, parses it as JSON (rejecting duplicate
-    // "concepts" / "roles" keys) and validates/loads it. The stream is
-    // consumed up to EOF. A stream that is already in a failed state
-    // (failbit/badbit set) makes the construction fail, as does empty or
-    // malformed input.
-    explicit state(std::istream& in);
-
-    // Validates/loads an already-parsed JSON value. Duplicate keys cannot be
-    // detected here (nlohmann::json silently keeps the last one, so they are
-    // gone once the value is parsed).
+    // Validates and loads an already-parsed JSON value. This is the only
+    // way to build a non-null state.
+    //
+    // WARNING: DUPLICATE KEYS ARE NOT DETECTED. nlohmann::json keeps only
+    // the LAST of two equal keys while parsing, so by the time the value
+    // arrives the earlier one is gone. For example
+    //     {"concepts": [[1, 1]], "roles": [], "concepts": [[2, 2]]}
+    // is silently loaded with only [2, 2]. The CALLER must reject repeated
+    // keys WHILE parsing, if it cares. (equinox::dataset does not: it is
+    // built from a parsed value too.)
     explicit state(const nlohmann::json& json);
 
-    // Parses `text` (JSON text, NOT a file name), then validates/loads it.
-    explicit state(const std::string& text);
-
-    // Same as the std::string overload. It exists so a string literal picks
-    // this constructor instead of being ambiguous between the std::string
-    // and nlohmann::json constructors (a literal converts implicitly to
-    // both).
-    explicit state(const char* text);
+    // DELETED: there is no constructor that takes JSON text. Parse the text
+    // first and pass the result to
+    // the constructor above.
+    //
+    // These two lines must STAY, as deletions. Without them state("...") or
+    // state(some_string) would still compile: the text would silently become
+    // a JSON *string value* for the constructor above, and the load would
+    // only fail at run time. Nothing to implement in state.cpp.
+    state(const std::string&) = delete;
+    state(const char*) = delete;
 
     // ---------------------------------------------------------------
     // state: read-only interface (the state is immutable after construction)
@@ -396,7 +403,7 @@ public:
 
 private:
     // Validates `json` and fills concepts_ and roles_. May throw; the public
-    // constructors catch everything.
+    // JSON constructor catches everything.
     void load_(const nlohmann::json& json);
 
     // Drops everything (used when construction fails).
