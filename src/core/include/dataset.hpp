@@ -18,6 +18,9 @@
 //
 //  JSON format
 //  -----------
+//  The dataset is built from an already-parsed nlohmann::json. It never sees
+//  JSON text, so reading and parsing are the caller's job.
+//
 //  A dataset document is one JSON object:
 //
 //      {
@@ -60,8 +63,7 @@
 //  ----------------------------------------------------------------
 //    1. The document is a JSON object with the members "goal" and
 //       "samples".  Any OTHER member, at any level of the wrapper objects
-//       described here, is silently ignored (and, being ignored, may even
-//       be repeated; see rule 9).
+//       described here, is silently ignored.
 //    2. "goal" is an object; "goal.id" is an unsigned integer that fits in
 //       32 bits; "goal.arity" is an unsigned integer in 1 ... 0xffffffff.
 //    3. "samples" is a non-empty array of objects, each with a "state"
@@ -82,14 +84,14 @@
 //       guaranteed by equinox::state.)  Concept predicates always have one
 //       argument and role predicates always have two, so keeping the kind
 //       consistent also keeps the arity consistent.
-//    9. No key that the loader reads may appear twice in the same object:
-//       "goal" and "samples" in the root, "id" and "arity" in the goal
-//       object, "state", "goal" and "certainty" in a sample, and "concepts"
-//       and "roles" in a sample's state.  nlohmann::json would silently keep
-//       only the last value of a repeated key, so the check is made while
-//       the text is being parsed (parse_without_duplicate_keys in
-//       dataset.cpp).  A repeated key in any other place is not checked,
-//       because the loader never reads it.
+//
+//  Duplicate keys
+//  --------------
+//  Duplicate keys are NOT detected. When nlohmann::json parses an object
+//  that repeats a key, it silently keeps only the LAST value by default; the
+//  earlier ones are gone before the dataset sees the document. This applies
+//  to every object, including the sample states. A caller that wants to
+//  reject duplicates must do so while parsing.
 //
 //  How goal terms are stored
 //  -------------------------
@@ -101,12 +103,12 @@
 //
 //  Error handling policy
 //  ---------------------
-//  Identical to equinox::state: the stream constructor catches everything
+//  Identical to equinox::state: the JSON constructor catches everything
 //  that can go wrong, clears the object, writes the reason to std::clog and
 //  returns normally.  Test the result with `if (my_dataset)`.
 //
 //  This header contains the declarations and the small read-only container
-//  API.  Parsing and validation are implemented in dataset.cpp.
+//  API.  Validation is implemented in dataset.cpp.
 //
 // ============================================================================
 
@@ -115,10 +117,11 @@
 
 #include <cstddef>   // std::size_t
 #include <cstdint>   // std::uint32_t
-#include <istream>   // std::istream (a constructor parameter type)
 #include <stdexcept> // std::runtime_error (base of validation_error)
 #include <string>    // std::string
 #include <vector>    // std::vector
+
+#include <nlohmann/json.hpp>   // nlohmann::json (the constructor parameter)
 
 #include <state.hpp>
 
@@ -150,12 +153,12 @@ public:
     // One training example
     // ---------------------------------------------------------------
 
-    // The parser guarantees that every sample reachable through a dataset
+    // The loader guarantees that every sample reachable through a dataset
     // has a valid (non-empty) state, a goal of exactly goal_arity()
     // constants that all occur in that state, and a finite certainty in
     // (0, 1].
     struct sample {
-        // The parsed and validated logical state of this example.  The
+        // The validated logical state of this example.  The
         // member is called `state`, so inside this struct the TYPE has to be
         // spelled equinox::state.
         equinox::state state;
@@ -165,7 +168,7 @@ public:
         goal_vector goal;
 
         // How much this example is trusted: strictly greater than zero and
-        // no greater than one for every sample produced by dataset parsing.
+        // no greater than one for every sample produced by dataset loading.
         double certainty = 0.0;
     };
 
@@ -191,18 +194,26 @@ public:
     // ---------------------------------------------------------------
 
     // Creates an empty (invalid) dataset.  Useful as the destination of a
-    // later assignment from a loaded dataset, and it is what a failed parse
-    // leaves behind.
+    // later assignment from a loaded dataset, and it is what a failed
+    // construction leaves behind.
     dataset() = default;
 
-    // Reads one complete dataset JSON document from `in`, parses it and
-    // validates it against every rule listed at the top of this file.  Any
-    // parse, allocation, stream or validation failure is caught inside the
-    // constructor: the object is cleared, the reason is written to std::clog
-    // and the constructor returns normally, so no exception ever reaches the
-    // caller.  A stream that is already in a failed state (failbit/badbit)
-    // makes the construction fail.
-    explicit dataset(std::istream& in);
+    // Validates an already-parsed dataset document against every rule listed
+    // at the top of this file and loads it. This is the only way to build a
+    // non-empty dataset. Any validation, allocation or nlohmann failure is
+    // caught inside the constructor: the object is cleared, the reason is
+    // written to std::clog and the constructor returns normally, so no
+    // exception ever reaches the caller.
+    //
+    // Duplicate keys are not detected (see the top of this file).
+    explicit dataset(const nlohmann::json& document);
+
+    // DELETED: there is no constructor that takes JSON text. These lines must
+    // STAY, as deletions. Without them dataset("...") would still compile:
+    // the text would silently become a JSON *string value* for the
+    // constructor above and only fail at run time. Parse the text first.
+    dataset(const std::string&) = delete;
+    dataset(const char*) = delete;
 
     dataset(const dataset&) = default;
     dataset& operator=(const dataset&) = default;
@@ -214,7 +225,7 @@ public:
     // Read-only interface
     // ---------------------------------------------------------------
 
-    // True exactly when the dataset holds at least one sample.  The parser
+    // True exactly when the dataset holds at least one sample.  The loader
     // rejects an empty "samples" array, so every successfully constructed
     // dataset converts to true, and a default-constructed or failed one
     // converts to false.  `explicit` means it works in `if (ds)` but does not

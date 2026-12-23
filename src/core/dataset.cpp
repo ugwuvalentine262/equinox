@@ -2,7 +2,7 @@
 //  dataset.cpp
 // ============================================================================
 //
-//  Implements parsing and dataset-wide validation for equinox::dataset.
+//  Implements loading and dataset-wide validation for equinox::dataset.
 //
 //  Division of labour:
 //    * equinox::state validates everything INSIDE one state (predicate
@@ -17,11 +17,9 @@
 //
 //  Duplicate keys
 //  --------------
-//  nlohmann::json silently keeps only the LAST value of a repeated key, so
-//  once parsing is over a duplicate can no longer be seen.  The dataset
-//  constructor therefore watches the parse while it happens (see
-//  parse_without_duplicate_keys below) and fails on a repeated key at every
-//  place where this loader reads one (rule 9).
+//  The input is an already-parsed nlohmann::json. By default nlohmann keeps
+//  only the LAST value of a repeated key, so duplicates are dropped before
+//  this file sees them. Nothing here tries to detect them.
 //
 // ============================================================================
 
@@ -33,8 +31,8 @@
 #include <iostream>   // std::clog
 #include <map>        // std::map (scratch table of predicate kinds)
 #include <string>     // std::string, std::to_string
-#include <utility>    // std::forward, std::move
-#include <vector>     // std::vector (stack of open JSON containers)
+#include <utility>    // std::move
+#include <vector>     // std::vector (goal tuples)
 
 #include <nlohmann/json.hpp>
 
@@ -242,13 +240,8 @@ dataset::sample load_sample(const nlohmann::json& encoded,
 
     // The constructor taking a nlohmann::json never throws: on any failure
     // it logs the reason itself and yields an EMPTY state, which is detected
-    // right below.  Passing the already parsed json avoids serialising and
-    // parsing the state text a second time.
-    //
-    // A repeated "concepts"/"roles" key inside the state cannot be seen on
-    // this path (the json object has already merged duplicates), but that
-    // case is covered earlier: parse_without_duplicate_keys() watches the
-    // keys of every sample state while the whole document is parsed.
+    // right below.  The state is built straight from the nested json
+    // object; no text is produced or parsed again.
     state st(state_json);
     if (!st) {
         throw dataset::validation_error(
@@ -292,246 +285,28 @@ dataset::sample load_sample(const nlohmann::json& encoded,
     return dataset::sample{std::move(st), std::move(goal), certainty};
 }
 
-// ----------------------------------------------------------------------------
-// Duplicate-key detection (rule 9)
-// ----------------------------------------------------------------------------
-//
-// The loader reads these keys, and a repeat of any of them is an error:
-//
-//     dataset root        "goal", "samples"
-//     the goal object     "id", "arity"
-//     every sample        "state", "goal", "certainty"
-//     every sample state  "concepts", "roles"      (read by equinox::state)
-//
-// Any other key is ignored by the loader, so repeating it is harmless and is
-// not checked.  To know which of the lists above a key belongs to, the parse
-// is followed with a stack: one frame per JSON object/array that is currently
-// open, each remembering what kind of place it is.
-
-// The kinds of place the watcher distinguishes.  `other` is everything the
-// loader does not read keys from (arrays inside a state, unknown members, ...).
-enum class scope : unsigned char {
-    other,           // nothing to watch here
-    root,            // the top-level object
-    goal_descriptor, // the object under the root key "goal"
-    samples_array,   // the array under the root key "samples"
-    sample,          // one object inside the samples array
-    sample_state     // the object under the key "state" of a sample
-};
-
-// Position of `key` in the list of watched keys of `kind` (the lists in the
-// comment above, in that order), or -1 if the key is not watched there.  The
-// position doubles as the bit number in frame::seen.
-int watched_index(scope kind, const std::string& key) noexcept {
-    switch (kind) {
-    case scope::root:
-        if (key == "goal")      return 0;
-        if (key == "samples")   return 1;
-        break;
-    case scope::goal_descriptor:
-        if (key == "id")        return 0;
-        if (key == "arity")     return 1;
-        break;
-    case scope::sample:
-        if (key == "state")     return 0;
-        if (key == "goal")      return 1;
-        if (key == "certainty") return 2;
-        break;
-    case scope::sample_state:
-        if (key == "concepts")  return 0;
-        if (key == "roles")     return 1;
-        break;
-    default:
-        break;
-    }
-    return -1;
-}
-
-// One open JSON object or array.
-struct frame {
-    scope kind = scope::other;
-
-    // Bit i is set once the watched key number i has been read in THIS
-    // object.  Reading it again is the duplicate.
-    unsigned seen = 0;
-
-    // Watched index of the key read most recently in this object (-1 if it
-    // was not watched).  When a container opens, this is the key of the
-    // value that is starting, which is how the child's scope is recognised
-    // (for example the object after "goal" in the root is the descriptor).
-    int last = -1;
-
-    // For `sample` and `sample_state`: the position of the sample in the
-    // samples array, for the messages.  For `samples_array`: how many
-    // samples have been started so far (the next sample's position).
-    std::size_t index = 0;
-};
-
-// Describes the place of `where` for an error message.
-std::string describe(const frame& where) {
-    switch (where.kind) {
-    case scope::root:
-        return "the dataset root object";
-    case scope::goal_descriptor:
-        return "the \"goal\" object of the dataset";
-    case scope::sample:
-        return "the sample at index " + std::to_string(where.index);
-    case scope::sample_state:
-        return "the state of the sample at index " +
-               std::to_string(where.index);
-    default:
-        return "a JSON object";
-    }
-}
-
-// Parses JSON from `input` (a std::istream& or a std::string) and, while
-// doing so, throws validation_error if any watched key is repeated inside the
-// same object.
-//
-// The parser calls our function for every structural event:
-//   * object_start / array_start -> a container opened: push a frame whose
-//                                   scope is derived from its parent frame
-//                                   and the key that led to it,
-//   * object_end   / array_end   -> the container closed: pop its frame,
-//   * key                        -> a key was read: if the current frame
-//                                   watches it, fail when it was already
-//                                   seen, else remember it.
-// Plain values need no attention.  The callback always returns true, which
-// means "keep this value", so the document that is returned is the ordinary
-// parse result.  Syntax errors raised by the library itself are not touched.
-//
-// It is a template so one body serves every input type that
-// nlohmann::json::parse accepts; `Input&&` is a forwarding reference.
-template <typename Input>
-nlohmann::json parse_without_duplicate_keys(Input&& input) {
-    using json = nlohmann::json;
-
-    // The currently open containers, outermost first.  The lambda captures it
-    // BY REFERENCE: the parser stores the callback in a std::function that may
-    // copy it, and a copy of the stack would diverge from the original.
-    std::vector<frame> stack;
-
-    auto callback = [&stack](int /*depth*/, json::parse_event_t event,
-                             json& parsed) -> bool {
-        switch (event) {
-        case json::parse_event_t::object_start:
-        case json::parse_event_t::array_start: {
-            const bool is_object = event == json::parse_event_t::object_start;
-
-            // Work out what the new container is from where it sits.
-            frame child;
-            if (stack.empty()) {
-                // The outermost value.  Only an object can be the root; if it
-                // is an array, load_() reports that later.
-                if (is_object) {
-                    child.kind = scope::root;
-                }
-            } else {
-                frame& parent = stack.back();
-                switch (parent.kind) {
-                case scope::root:
-                    // Root key 0 is "goal", root key 1 is "samples".
-                    if (is_object && parent.last == 0) {
-                        child.kind = scope::goal_descriptor;
-                    } else if (!is_object && parent.last == 1) {
-                        child.kind = scope::samples_array;
-                    }
-                    break;
-                case scope::samples_array:
-                    // Every object element of the samples array is a sample.
-                    if (is_object) {
-                        child.kind = scope::sample;
-                        child.index = parent.index++;
-                    }
-                    break;
-                case scope::sample:
-                    // Sample key 0 is "state".
-                    if (is_object && parent.last == 0) {
-                        child.kind = scope::sample_state;
-                        child.index = parent.index;
-                    }
-                    break;
-                default:
-                    break;
-                }
-            }
-            stack.push_back(child);
-            break;
-        }
-
-        case json::parse_event_t::object_end:
-        case json::parse_event_t::array_end:
-            stack.pop_back();
-            break;
-
-        case json::parse_event_t::key: {
-            // A key event only happens inside an open object, so the stack
-            // is not empty.  For this event `parsed` holds the key as a JSON
-            // string; get_ref reads it without copying.
-            frame& top = stack.back();
-            const std::string& key = parsed.get_ref<const std::string&>();
-
-            const int index = watched_index(top.kind, key);
-            top.last = index;
-            if (index >= 0) {
-                const unsigned bit = 1u << index;
-                if ((top.seen & bit) != 0) {
-                    throw dataset::validation_error(
-                        "duplicate key \"" + key + "\" in " + describe(top));
-                }
-                top.seen |= bit;
-            }
-            break;
-        }
-
-        default:
-            // Plain values need no attention.
-            break;
-        }
-
-        // Keep every value; we only wanted to observe the parse.
-        return true;
-    };
-
-    // Run the real parse with our callback attached.  An exception thrown from
-    // inside the callback (our validation_error) propagates out of parse().
-    // std::forward keeps the value category of the caller's argument.
-    return json::parse(std::forward<Input>(input), callback);
-}
-
 } // namespace
 
 // ----------------------------------------------------------------------------
-// dataset::dataset(std::istream&)
+// dataset::dataset(const nlohmann::json&)
 // ----------------------------------------------------------------------------
 //
-// The constructor owns the error boundary.  Parsing may throw a
-// nlohmann::json::exception, and the validation deliberately throws
-// dataset::validation_error for semantic errors.  Every such path ends in
-// clear_(), a useful log line and a normally returned, invalid object.
-dataset::dataset(std::istream& in) {
+// The constructor owns the error boundary.  The validation deliberately
+// throws dataset::validation_error for semantic errors, and the library or
+// the standard containers may throw too.  Every such path ends in clear_(),
+// a useful log line and a normally returned, invalid object.
+dataset::dataset(const nlohmann::json& document) {
     try {
-        // Refuse an already failed stream before asking nlohmann to read it.
-        // This distinguishes an I/O failure from an empty or malformed JSON
-        // document and prevents a stale stream state from being ignored.
-        if (!in) {
-            throw validation_error(
-                "input stream is not in a good state (failbit or badbit is "
-                "set)");
-        }
-
-        // Parse the whole document, failing on a repeated key (rule 9).
-        // Malformed syntax (or empty input) is reported by the library
-        // through nlohmann::json::exception, and a repeated key through
-        // validation_error; the catch blocks below log either with its
-        // original message.
-        const nlohmann::json document = parse_without_duplicate_keys(in);
-
+        // The caller has already parsed the text, so only the rules need to
+        // be checked and the members filled.
         load_(document);
     } catch (const std::exception& error) {
+        // load_() may have stored the goal id, the arity and some samples
+        // before failing; drop them so no half-loaded dataset is visible.
         clear_();
         std::clog << "dataset construction failed: " << error.what() << '\n';
     } catch (...) {
+        // Something that is not derived from std::exception.
         clear_();
         std::clog << "dataset construction failed: unknown error\n";
     }
