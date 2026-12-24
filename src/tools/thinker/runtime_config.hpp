@@ -21,9 +21,9 @@
 //        "retry": {"delay_ms": 1000, "attempts": 5},
 //        "limits": {
 //          "max_model_bytes": "default",
-//          "max_input_bytes": 67108864,
+//          "max_state_bytes": 16777216,
 //          "model_pending_bytes": "default",
-//          "input_pending_bytes": "default"
+//          "state_pending_bytes": "default"
 //        },
 //        "model": "/path/to/startup-model.bin",
 //        "log": "/path/to/equinox-thinker.log"
@@ -32,8 +32,8 @@
 //  REQUIRED values (twelve): nats.address, nats.port,
 //  subjects.subscriptions.state, subjects.subscriptions.model,
 //  subjects.subscriptions.shutdown, subjects.publications.predictions, retry.delay_ms,
-//  retry.attempts, limits.max_model_bytes, limits.max_input_bytes,
-//  limits.model_pending_bytes and limits.input_pending_bytes. The address and
+//  retry.attempts, limits.max_model_bytes, limits.max_state_bytes,
+//  limits.model_pending_bytes and limits.state_pending_bytes. The address and
 //  port form the NATS URL `nats://address:port`; subjects are used exactly as
 //  supplied.
 //
@@ -66,11 +66,11 @@
 //    "max_model_bytes"      Largest model payload accepted. A model transfer
 //                           announcing more than this is refused, which also
 //                           protects us from corrupt chunk headers.
-//                           Built-in default: 1073741824 (1 GiB).
+//                           Built-in default: 16777216 (16 MiB).
 //
-//    "max_input_bytes"      Largest input payload accepted, with the same
+//    "max_state_bytes"      Largest state payload accepted, with the same
 //                           protective effect.
-//                           Built-in default: 67108864 (64 MiB).
+//                           Built-in default: 16777216 (16 MiB).
 //
 //    "model_pending_bytes"  How many bytes NATS may hold in the queue of the
 //                           MODEL subscription while our callback is still
@@ -82,11 +82,16 @@
 //                           the burst the sender can produce before our
 //                           callback catches up. NATS takes this value as a
 //                           plain `int`, so it can be at most 2147483647.
-//                           Built-in default: 1073741824 (1 GiB).
+//                           Built-in default: 16777216 (16 MiB).
 //
-//    "input_pending_bytes"  The same queue limit for the INPUT subscription
+//    "state_pending_bytes"  The same queue limit for the STATE subscription
 //                           (same maximum).
-//                           Built-in default: 134217728 (128 MiB).
+//                           Built-in default: 16777216 (16 MiB).
+//
+//  SIZING NOTE: every built-in default is 16 MiB. A model or state larger than
+//  that is refused unless the matching max_* value is raised. A pending limit
+//  should leave room above the largest transfer, since chunk headers and any
+//  backlog of earlier messages also occupy the queue.
 //
 //  "default" always means the built-in value of THIS program, not the default
 //  of the NATS library. A higher pending limit can use more memory (the queue
@@ -135,10 +140,10 @@ struct runtime_config {
 
     // The "limits" object, already resolved: a "default" in the JSON has been
     // replaced by the built-in value, so these always hold real byte counts.
-    std::uint64_t max_model_bytes = 0;   // largest model payload accepted
-    std::uint64_t max_input_bytes = 0;   // largest input payload accepted
-    int model_pending_bytes = 0;         // NATS queue limit, model subscription
-    int input_pending_bytes = 0;         // NATS queue limit, input subscription
+    std::uint64_t max_model_bytes = 0;   // largest reassembled model, in bytes
+    std::uint64_t max_state_bytes = 0;   // largest reassembled state, in bytes
+    int model_pending_bytes = 0;         // NATS queue limit in bytes, model subscription
+    int state_pending_bytes = 0;         // NATS queue limit in bytes, state subscription
 
     // std::optional<T> holds either a T or "nothing". An empty optional means
     // the JSON did not ask for that feature (field absent or null).

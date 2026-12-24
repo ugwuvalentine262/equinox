@@ -15,7 +15,7 @@
 #include <utility>             // std::move, std::pair
 
 #include <chunk_transfer.hpp>  // equinox::chunks::publish / ::receiver: splitting big payloads
-#include <state.hpp>           // equinox::state: the facts one input asks us to predict from
+#include <state.hpp>           // equinox::state: the facts one state message asks us to predict from
 #include <thinker/boost.hpp>   // equinox::thinker::boost, the PREDICTION side
 
 namespace equinox::thinker {
@@ -27,10 +27,10 @@ using json = nlohmann::json;         // shorter name for the JSON type
 namespace {
 
 // ----------------------------------------------------------------------------
-//  Input decoding
+//  State message decoding
 // ----------------------------------------------------------------------------
 //
-// An input payload is one JSON object with two required members:
+// A state message is one JSON object with two required members:
 //
 //     {
 //       "hyperparameters": { ... },   -> thinker::boost::hyperparams::load()
@@ -42,7 +42,7 @@ namespace {
 // That includes the upper limit on "max_tree_prediction" (10000), which
 // hyperparams::load() enforces.
 
-// One input payload after it has been checked and converted.
+// One state message after it has been checked and converted.
 struct request {
     // The settings for the thinker. Default-constructed here, then filled by
     // load() from the member "hyperparameters".
@@ -52,11 +52,11 @@ struct request {
     equinox::state facts;
 };
 
-// Turns the text of one input payload into a `request`. Returns false with a
+// Turns the text of one state message into a `request`. Returns false with a
 // reason in `error` if anything is wrong. Other top-level members are ignored.
 //
 // A repeated key in any object, however deeply nested, is an error.
-bool decode_input(const std::string& payload, request& result, std::string& error) {
+bool decode_state_message(const std::string& payload, request& result, std::string& error) {
     try {
         // Throws on a repeated key or malformed JSON, including trailing
         // text after the object.
@@ -65,7 +65,7 @@ bool decode_input(const std::string& payload, request& result, std::string& erro
         // Both members must be present before either one is looked at.
         if (!root.is_object() || !root.contains("hyperparameters") ||
             !root.contains("state")) {
-            error = "input must be a JSON object with the members "
+            error = "state message must be a JSON object with the members "
                     "'hyperparameters' and 'state'";
             return false;
         }
@@ -127,26 +127,26 @@ model_ptr load_model(const std::string& payload) {
 //  Processing
 // ----------------------------------------------------------------------------
 
-// Answers ONE input with the given model.
+// Answers ONE state message with the given model.
 //
 // Returns false only when publishing failed, which is fatal for the service.
-// It returns true when the input was answered, was rejected, or was abandoned
+// It returns true when the state message was answered, was rejected, or was abandoned
 // because a newer signal arrived; none of those stop the service.
-bool process_input(const std::string& payload, const equinox::boost& model,
-                   shared_state& state, natsConnection* connection,
+bool process_state(const std::string& payload, const equinox::boost& model,
+                   shared_state& shared, natsConnection* connection,
                    const std::string& predictions_subject) {
-    // Reject a bad input without thinking or publishing anything.
-    request input;
+    // Reject a bad state message without thinking or publishing anything.
+    request decoded;
     std::string error;
-    if (!decode_input(payload, input, error)) {
-        std::cerr << "discarded invalid input: " << error << '\n';
+    if (!decode_state_message(payload, decoded, error)) {
+        std::cerr << "discarded invalid state message: " << error << '\n';
         return true;
     }
 
     // Interruption point 1 (BEFORE think): do not even start if a model signal
     // or shutdown is already waiting.
-    if (state.interrupted()) {
-        std::cerr << "abandoned an input before thinking: newer signal arrived\n";
+    if (shared.interrupted()) {
+        std::cerr << "abandoned a state message before thinking: newer signal arrived\n";
         return true;
     }
 
@@ -154,21 +154,21 @@ bool process_input(const std::string& payload, const equinox::boost& model,
     std::string output;
 
     // Thinking and exporting allocate memory, so they may throw. One greedy
-    // input must not take the whole service down.
+    // state message must not take the whole service down.
     try {
-        // A light object for this input's settings. It only REFERS to
+        // A light object for this state message's settings. It only REFERS to
         // `model`, and takes over the settings (moved, so the filters are not
-        // copied). `input.settings` must not be used after this line.
-        const equinox::thinker::boost thinker(model, std::move(input.settings));
+        // copied). `decoded.settings` must not be used after this line.
+        const equinox::thinker::boost thinker(model, std::move(decoded.settings));
 
         // The slow step. The goal id, the filters and both limits all come
         // from the settings above. Once started it cannot be stopped.
-        const equinox::thinker::tree::result prediction = thinker.think(input.facts);
+        const equinox::thinker::tree::result prediction = thinker.think(decoded.facts);
 
         // Interruption point 2 (AFTER think): a signal that arrived meanwhile
         // means this result is outdated (or we are shutting down).
-        if (state.interrupted()) {
-            std::cerr << "abandoned an input after thinking: newer signal arrived\n";
+        if (shared.interrupted()) {
+            std::cerr << "abandoned a state message after thinking: newer signal arrived\n";
             return true;
         }
 
@@ -178,11 +178,11 @@ bool process_input(const std::string& payload, const equinox::boost& model,
         // when the result cannot be written as valid JSON; nothing is sent
         // then.
         if (!prediction.to_json(output)) {
-            std::cerr << "discarded an input: its result cannot be written as JSON\n";
+            std::cerr << "discarded a state message: its result cannot be written as JSON\n";
             return true;
         }
     } catch (const std::exception& exception) {
-        std::cerr << "discarded an input: prediction failed: " << exception.what() << '\n';
+        std::cerr << "discarded a state message: prediction failed: " << exception.what() << '\n';
         return true;
     }
 
@@ -234,23 +234,23 @@ model_ptr load_model_file(const std::string& path) {
 // The main loop. Returns the process exit status (see processing.hpp).
 // `initial` is the model preloaded from the optional startup file, or an empty
 // pointer when there is none.
-int serve(const runtime_config& settings, shared_state& state,
+int serve(const runtime_config& settings, shared_state& shared,
           natsConnection* connection, model_ptr initial) {
     // The model currently in use. Starts as the startup model (or nothing).
     // Ownership moves from `initial` into `current`.
     //
     // If a model signal arrived while the startup file was loading, nothing
     // special is needed: wait_for_event() always hands out a pending model
-    // BEFORE any input, so the loop below drops this startup model and loads
-    // the newer one before a single input is answered.
+    // BEFORE any state message, so the loop below drops this startup model and loads
+    // the newer one before a single state message is answered.
     model_ptr current = std::move(initial);
 
     // Loop forever; the only ways out are the `return` statements below.
     for (;;) {
-        // Sleep until something needs doing. Inputs are only handed out while
+        // Sleep until something needs doing. State messages are only handed out while
         // a model exists (`current != nullptr`); otherwise they simply wait in
         // the queue.
-        event next = state.wait_for_event(current != nullptr);
+        event next = shared.wait_for_event(current != nullptr);
 
         switch (next.kind) {
             case event_kind::shutdown:
@@ -261,7 +261,7 @@ int serve(const runtime_config& settings, shared_state& state,
                 return 1;
 
             case event_kind::new_model: {
-                // Drop the old model immediately. From now on inputs wait,
+                // Drop the old model immediately. From now on state messages wait,
                 // even if this load fails.
                 current.reset();
 
@@ -276,7 +276,7 @@ int serve(const runtime_config& settings, shared_state& state,
                 // if a newer model signal (or shutdown) came in meanwhile,
                 // this model is already outdated. Throw it away; the next trip
                 // around the loop picks up the newer signal.
-                if (state.interrupted()) {
+                if (shared.interrupted()) {
                     std::cerr << "discarded a freshly loaded model: newer signal arrived\n";
                     break;
                 }
@@ -286,10 +286,10 @@ int serve(const runtime_config& settings, shared_state& state,
                 break;
             }
 
-            case event_kind::input:
+            case event_kind::new_state:
                 // `*current` is safe here because wait_for_event() only
-                // returns an input when a model exists.
-                if (!process_input(next.payload, *current, state, connection,
+                // returns a state message when a model exists.
+                if (!process_state(next.payload, *current, shared, connection,
                                    settings.predictions_subject)) {
                     return 1;  // publishing failed: fatal
                 }

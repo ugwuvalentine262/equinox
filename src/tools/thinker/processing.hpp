@@ -2,7 +2,7 @@
 //  processing.hpp
 // ============================================================================
 //
-//  The real work: loading models, answering inputs and the main loop.
+//  The real work: loading models, answering state messages and the main loop.
 //
 //  Messages the service RECEIVES
 //  -----------------------------
@@ -13,11 +13,11 @@
 //        [serialized boost model]
 //
 //    There is no configuration in front of it, and bytes after its end
-//    marker are rejected. A model with zero trees is valid: every input is
+//    marker are rejected. A model with zero trees is valid: every state message is
 //    then answered with an empty result. The optional "model" file in the
 //    runtime configuration has this same layout.
 //
-//  * Input payloads (subjects.subscriptions.state) are JSON TEXT, one object:
+//  * State messages (subjects.subscriptions.state) are JSON TEXT, one object:
 //
 //        {
 //          "hyperparameters": {
@@ -38,12 +38,12 @@
 //                 <thinker/boost.hpp> for every rule. Each of its keys is
 //                 optional (a missing one gets its default, so {} is legal
 //                 and predicts goal 0), and unknown keys are refused.
-//                 "max_tree_prediction" above 10000 REJECTS the input.
+//                 "max_tree_prediction" above 10000 REJECTS the state message.
 //      "state"    the facts to predict from, in the format described in
 //                 <state.hpp>.
 //
 //    A key repeated within one object, here or anywhere inside, REJECTS the
-//    input.
+//    state message.
 //
 //  * Shutdown messages (subjects.subscriptions.shutdown) are plain, unchunked NATS messages
 //    that may have any body, even an empty one. Receiving one is the ONLY way to stop the service with exit
@@ -55,7 +55,7 @@
 //  * Output payloads (subjects.publications.predictions) are the JSON TEXT produced by
 //    equinox::thinker::tree::result::to_json(). See that function in
 //    <thinker/tree.hpp> for the exact format and the ordering. A rejected
-//    input (bad JSON, missing member, unusable state, ...) gets NO answer;
+//    state message (bad JSON, missing member, unusable state, ...) gets NO answer;
 //    the reason is logged.
 //
 //  How the service behaves
@@ -67,14 +67,14 @@
 //  2. If "log" was given, redirect the error stream into that file. This can
 //     only happen after step 1 because the file name comes from the JSON.
 //
-//  3. Connect to NATS and subscribe to the model, input and shutdown subjects,
+//  3. Connect to NATS and subscribe to the model, state and shutdown subjects,
 //     retrying as configured by the "retry" object (see "Connecting" above).
 //
 //  4. If "model" was given, try to load that file. Success means the service
 //     starts with a model. Failure is logged and is NOT fatal.
 //
 //  5. Without a startup model the service starts with "no model" and simply
-//     waits. Input samples that arrive while there is no usable model are kept
+//     waits. State messages that arrive while there is no usable model are kept
 //     in a queue; they are NOT answered and NOT thrown away. They are answered
 //     later, as soon as a model has been loaded successfully.
 //
@@ -82,23 +82,23 @@
 //     triggers a load. (Half-received transfers do not count as a signal.)
 //     Models can be replaced any number of times while the service runs. The
 //     moment a model signal is taken, the old model is dropped (a model from
-//     the startup file included), so no input is ever answered by a model that
-//     has been replaced. Inputs wait until the new model has loaded
+//     the startup file included), so no state message is ever answered by a model that
+//     has been replaced. State messages wait until the new model has loaded
 //     successfully.
 //
 //  7. If a model signal arrives while an earlier model is still loading, the
 //     newer signal OVERRIDES the older one: the older model is discarded as
 //     soon as its load step finishes, and the newer model is loaded instead.
 //     If a load fails (corrupt message), the service logs the problem, keeps
-//     running without a model, and keeps queueing inputs until a good model
+//     running without a model, and keeps queueing state messages until a good model
 //     arrives.
 //
-//  8. If a model signal (or a shutdown signal) arrives while an input is
-//     being processed, the input is abandoned as soon as possible. The code
+//  8. If a model signal (or a shutdown signal) arrives while a state message is
+//     being processed, the state message is abandoned as soon as possible. The code
 //     looks for such signals right BEFORE and right AFTER the call to
 //     think(). The thinking call itself runs to completion once it has
 //     started, because the thinker offers no way to stop it halfway. An
-//     abandoned input is dropped: its result is never published, because it
+//     abandoned state message is dropped: its result is never published, because it
 //     would come from an outdated model or from a service that is stopping.
 //
 //  9. Exit statuses:
@@ -127,8 +127,8 @@
 
 namespace equinox::thinker {
 
-// The model is the only thing that stays between inputs. A thinker is NOT
-// stored with it: the settings (goal id included) come with each input, and a
+// The model is the only thing that stays between state messages. A thinker is NOT
+// stored with it: the settings (goal id included) come with each state message, and a
 // thinker is cheap to build (it keeps a reference to the model and its own
 // settings).
 //
@@ -140,7 +140,7 @@ using model_ptr = std::unique_ptr<equinox::boost>;
 model_ptr load_model_file(const std::string& path);
 
 // The main loop. Returns the process exit status.
-int serve(const runtime_config& settings, shared_state& state,
+int serve(const runtime_config& settings, shared_state& shared,
           natsConnection* connection, model_ptr initial);
 
 }  // namespace equinox::thinker

@@ -9,8 +9,8 @@
 //  ---------------------------------------
 //
 //  A NATS server refuses any single message bigger than its max_payload
-//  (1 MB unless the server was configured otherwise), and models, input
-//  samples and prediction lists can be bigger than that. So the model, input
+//  (1 MB unless the server was configured otherwise), and models, state
+//  samples and prediction lists can be bigger than that. So the model, state
 //  and output subjects do NOT carry a payload in one message. Instead:
 //
 //    * the sender cuts the payload into numbered CHUNKS and publishes every
@@ -35,21 +35,21 @@
 //      dropped as a whole. Plain NATS never redelivers, so the sender has to
 //      send the payload again.
 //    * Exactly ONE program publishes on each of these subjects (the model
-//      subject has one publisher, the input subject has one publisher, and
+//      subject has one publisher, the state subject has one publisher, and
 //      this service is the only publisher on the output subject). Therefore
 //      the receivers only ever track ONE transfer at a time: if the first
 //      chunk of a new transfer arrives while an older one is unfinished, the
 //      unfinished one is abandoned (the newer transfer wins) and a line is
 //      written to the log.
 //    * A transfer announcing more than limits.max_model_bytes (model) or
-//      limits.max_input_bytes (input) is refused, so a corrupt header cannot
+//      limits.max_state_bytes (state) is refused, so a corrupt header cannot
 //      make the service allocate absurd amounts of memory.
 //
 //  Threads and shared state (for readers new to this)
 //  --------------------------------------------------
 //
 //  The NATS library calls our "callback" functions on ITS OWN background
-//  threads whenever a message arrives. The callbacks of the model and input
+//  threads whenever a message arrives. The callbacks of the model and state
 //  subjects also do the chunk reassembly, so the main thread only ever sees
 //  complete payloads. (A callback is a function we hand to a
 //  library so that the library can call us back later.) The main thread does
@@ -92,13 +92,13 @@ enum class event_kind {
     shutdown,         // a message arrived on the shutdown subject
     connection_lost,  // the NATS connection was closed for good
     new_model,        // a model signal: `payload` holds the model message
-    input             // one input: `payload` holds the input message
+    new_state         // one state message: `payload` holds it
 };
 
 // One thing for the main thread to do.
 struct event {
     event_kind kind;
-    std::string payload;  // only used by new_model and input
+    std::string payload;  // only used by new_model and new_state
 };
 
 // All data shared between the NATS callback threads and the main thread.
@@ -121,11 +121,11 @@ public:
         wake_.notify_one();
     }
 
-    // Queues an input sample (oldest first).
-    void post_input(std::string payload) {
+    // Queues a state message (oldest first).
+    void post_state(std::string payload) {
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            inputs_.push_back(std::move(payload));  // goes to the back of the line
+            pending_states_.push_back(std::move(payload));  // goes to the back of the line
         }
         wake_.notify_one();
     }
@@ -173,13 +173,13 @@ public:
 
     // Sleeps until there is something to do, then returns it.
     //
-    // `model_ready` says whether a usable model exists right now. Inputs are
+    // `model_ready` says whether a usable model exists right now. State messages are
     // only handed out when it is true; otherwise they stay queued, which is
-    // exactly how "inputs wait for the model" is implemented.
+    // exactly how "state messages wait for the model" is implemented.
     //
     // When several things are waiting, the order of importance is:
-    //   shutdown  >  connection lost  >  new model  >  input
-    // so urgent signals are never stuck behind a long queue of inputs.
+    //   shutdown  >  connection lost  >  new model  >  state message
+    // so urgent signals are never stuck behind a long queue of state messages.
     event wait_for_event(bool model_ready) {
         // unique_lock is like lock_guard but can be released temporarily,
         // which condition_variable::wait needs to do while sleeping.
@@ -190,7 +190,7 @@ public:
         // re-checked (this also protects against "spurious" wake-ups).
         wake_.wait(lock, [&] {
             return shutdown_ || connection_closed_ || pending_model_.has_value() ||
-                   (model_ready && !inputs_.empty());
+                   (model_ready && !pending_states_.empty());
         });
 
         // Something is ready. Hand out the most important thing first.
@@ -202,9 +202,9 @@ public:
             pending_model_.reset();
             return result;
         }
-        // Otherwise the wake-up was caused by a queued input: take the oldest.
-        event result{event_kind::input, std::move(inputs_.front())};
-        inputs_.pop_front();
+        // Otherwise the wake-up was caused by a queued state message: take the oldest.
+        event result{event_kind::new_state, std::move(pending_states_.front())};
+        pending_states_.pop_front();
         return result;
     }
 
@@ -221,7 +221,7 @@ private:
     std::mutex mutex_;                          // protects every member below
     std::condition_variable wake_;              // the "something happened" bell
     std::optional<std::string> pending_model_;  // newest unprocessed model message
-    std::deque<std::string> inputs_;            // input samples waiting their turn
+    std::deque<std::string> pending_states_;    // state messages waiting their turn
     bool shutdown_ = false;                     // shutdown message seen?
     bool connection_closed_ = false;            // connection permanently lost?
     natsConnection* live_connection_ = nullptr; // the connection we rely on (see track_connection)
@@ -240,15 +240,15 @@ private:
 constexpr std::size_t kMaxOpenTransfers = 1;
 
 // Everything a chunked subject's callback needs: where to deliver finished
-// payloads (`state`) and the receiver that glues chunks together. The receiver
+// payloads (`shared`) and the receiver that glues chunks together. The receiver
 // is only ever touched by that subscription's callback, which NATS runs on one
 // thread at a time, so it needs no mutex.
 struct chunk_inbox {
-    shared_state* state;
+    shared_state* shared;
     equinox::chunks::receiver chunks;
 
-    chunk_inbox(shared_state& shared, std::uint64_t max_payload_bytes)
-        : state(&shared), chunks(max_payload_bytes, kMaxOpenTransfers) {}
+    chunk_inbox(shared_state& target, std::uint64_t max_payload_bytes)
+        : shared(&target), chunks(max_payload_bytes, kMaxOpenTransfers) {}
 };
 
 // ----------------------------------------------------------------------------
@@ -282,7 +282,7 @@ struct nats_resources {
 
 // Connects and subscribes, retrying as configured. False when every attempt
 // failed. Details are in nats_service.cpp.
-bool connect_and_subscribe(const runtime_config& settings, shared_state& state,
+bool connect_and_subscribe(const runtime_config& settings, shared_state& shared,
                            chunk_inbox& model_inbox, chunk_inbox& state_inbox,
                            nats_resources& nats);
 

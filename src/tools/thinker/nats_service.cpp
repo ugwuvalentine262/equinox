@@ -32,24 +32,30 @@ void on_model_message(natsConnection*, natsSubscription*, natsMsg* message, void
     try {
         auto whole = inbox->chunks.add(natsMsg_GetData(message),
                                        natsMsg_GetDataLength(message));
-        if (whole) inbox->state->post_model(std::move(*whole));
+        if (whole) inbox->shared->post_model(std::move(*whole));
     } catch (const std::exception& exception) {
         std::cerr << "model chunk handling failed: " << exception.what() << '\n';
     }
     natsMsg_Destroy(message);  // we own the message now; free it when done
 }
 
-// Called by NATS for every message on the input subject. Same idea as the
+// Called by NATS for every message on the state subject. Same idea as the
 // model callback: one message is one chunk; a finished payload is queued as
-// one input sample.
+// one state message.
+//
+// Two different "limits" settings protect this path:
+//   * limits.max_state_bytes      largest reassembled payload; enforced by
+//                                 inbox->chunks (see chunk_inbox).
+//   * limits.state_pending_bytes  most data NATS may queue before this
+//                                 function gets to it; set when subscribing.
 void on_state_message(natsConnection*, natsSubscription*, natsMsg* message, void* closure) {
     auto* inbox = static_cast<chunk_inbox*>(closure);
     try {
         auto whole = inbox->chunks.add(natsMsg_GetData(message),
                                        natsMsg_GetDataLength(message));
-        if (whole) inbox->state->post_input(std::move(*whole));
+        if (whole) inbox->shared->post_state(std::move(*whole));
     } catch (const std::exception& exception) {
-        std::cerr << "input chunk handling failed: " << exception.what() << '\n';
+        std::cerr << "state message chunk handling failed: " << exception.what() << '\n';
     }
     natsMsg_Destroy(message);
 }
@@ -71,7 +77,7 @@ void on_connection_closed(natsConnection* connection, void* closure) {
 // `subject`". Returns false (after printing why) on failure.
 //
 //   closure       any pointer; NATS hands it back to `handler` on every call
-//                 (the model/input subjects pass their chunk_inbox, the
+//                 (the model/state subjects pass their chunk_inbox, the
 //                 shutdown subject passes the shared_state).
 //   pending_bytes how many bytes NATS may queue for this subscription before
 //                 dropping messages. 0 keeps the library default; a positive
@@ -104,11 +110,11 @@ bool subscribe(natsConnection* connection, natsSubscription*& subscription,
 // leaves callbacks attached to an abandoned connection.
 //
 // `model_inbox` and `state_inbox` are the chunk reassemblers of the model and
-// input subjects. NATS keeps raw pointers to them, so the caller must keep
+// state subjects. NATS keeps raw pointers to them, so the caller must keep
 // them alive longer than `nats` (see main()).
 //
 // Returns true when connected and subscribed, false when all attempts failed.
-bool connect_and_subscribe(const runtime_config& settings, shared_state& state,
+bool connect_and_subscribe(const runtime_config& settings, shared_state& shared,
                            chunk_inbox& model_inbox, chunk_inbox& state_inbox,
                            nats_resources& nats) {
     // The pause between attempts is capped at one hour. Without a cap, a huge
@@ -128,13 +134,13 @@ bool connect_and_subscribe(const runtime_config& settings, shared_state& state,
         natsOptions* options = nullptr;
         natsStatus status = natsOptions_Create(&options);
         if (status == NATS_OK) status = natsOptions_SetURL(options, settings.url.c_str());
-        if (status == NATS_OK) status = natsOptions_SetClosedCB(options, on_connection_closed, &state);
+        if (status == NATS_OK) status = natsOptions_SetClosedCB(options, on_connection_closed, &shared);
         if (status == NATS_OK) {
             status = natsConnection_Connect(&nats.connection, options);
             if (status == NATS_OK) {
                 // Tell the shared state which connection we now rely on, so a
                 // close notice about it is treated as a real problem.
-                state.track_connection(nats.connection);
+                shared.track_connection(nats.connection);
             }
         }
         natsOptions_Destroy(options);  // the options object is no longer needed
@@ -150,9 +156,9 @@ bool connect_and_subscribe(const runtime_config& settings, shared_state& state,
                 subscribe(nats.connection, nats.model, settings.model_subject,
                           on_model_message, &model_inbox, settings.model_pending_bytes, "model") &&
                 subscribe(nats.connection, nats.state, settings.state_subject,
-                          on_state_message, &state_inbox, settings.input_pending_bytes, "state") &&
+                          on_state_message, &state_inbox, settings.state_pending_bytes, "state") &&
                 subscribe(nats.connection, nats.shutdown, settings.shutdown_subject,
-                          on_shutdown_message, &state, 0, "shutdown");
+                          on_shutdown_message, &shared, 0, "shutdown");
             if (!attempt_succeeded) {
                 std::cerr << "NATS attempt " << attempt << " of " << settings.retry_attempts
                           << " failed while subscribing\n";
@@ -169,7 +175,7 @@ bool connect_and_subscribe(const runtime_config& settings, shared_state& state,
             // Stop tracking it FIRST. Closing it makes NATS send a "connection
             // closed" notice, and that notice must not be mistaken for a lost
             // connection. This also clears any notice that already arrived.
-            state.forget_connection();
+            shared.forget_connection();
             natsConnection_Close(nats.connection);
             natsConnection_Destroy(nats.connection);
             nats.connection = nullptr;

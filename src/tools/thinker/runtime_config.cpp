@@ -26,10 +26,30 @@ namespace {
 // member written as the string "default" in the runtime JSON receives the
 // matching value below. (See the "limits" description in runtime_config.hpp
 // for what each number controls.)
-constexpr std::uint64_t kDefaultMaxModelBytes = std::uint64_t{1} << 30;   // 1 GiB
-constexpr std::uint64_t kDefaultMaxInputBytes = std::uint64_t{64} << 20;  // 64 MiB
-constexpr std::uint64_t kDefaultModelPendingBytes = std::uint64_t{1} << 30;    // 1 GiB
-constexpr std::uint64_t kDefaultInputPendingBytes = std::uint64_t{128} << 20;  // 128 MiB
+//
+// All four are 16 MiB (16 * 1024 * 1024 = 16777216 bytes). `16 << 20` means
+// "16 shifted left by 20 bits", which is 16 * 2^20. The std::uint64_t{...}
+// makes the shift happen in 64-bit arithmetic.
+//
+// The four values happen to be equal, but they stay separate constants because
+// they control different things and can be tuned independently.
+
+// Largest reassembled MODEL payload accepted. A bigger model is refused, so
+// deployments with bigger models must set limits.max_model_bytes explicitly.
+constexpr std::uint64_t kDefaultMaxModelBytes = std::uint64_t{16} << 20;  // 16 MiB
+
+// Largest reassembled STATE payload (the JSON request) accepted.
+constexpr std::uint64_t kDefaultMaxStateBytes = std::uint64_t{16} << 20;  // 16 MiB
+
+// Most message data NATS may queue for the MODEL subscription while our
+// callback is busy. Messages beyond this are dropped ("slow consumer"). The
+// queued chunks include their headers, so a model close to max_model_bytes
+// may need a larger pending limit if it arrives faster than we process it.
+constexpr std::uint64_t kDefaultModelPendingBytes = std::uint64_t{16} << 20;  // 16 MiB
+
+// The same queue limit for the STATE subscription. It is shared by every
+// chunk still waiting, including those of several states sent back to back.
+constexpr std::uint64_t kDefaultStatePendingBytes = std::uint64_t{16} << 20;  // 16 MiB
 
 // Reads an OPTIONAL string member that sits directly at the JSON root.
 //
@@ -281,21 +301,27 @@ bool read_runtime_config(const std::string& path,
         constexpr std::uint64_t largest_int = std::numeric_limits<int>::max();
         constexpr std::uint64_t largest_size = std::numeric_limits<std::uint64_t>::max();
 
+        // Read all four limits. The || chain stops at the first failure, and
+        // `error` then describes that member.
+        //
+        // The two max_* values go straight into `result`. The two *_pending
+        // values are read into 64-bit temporaries first, because `result`
+        // stores them as `int` and they must be range-checked beforehand.
         std::uint64_t model_pending = 0;
-        std::uint64_t input_pending = 0;
+        std::uint64_t state_pending = 0;
         if (!read_limit(limits, "max_model_bytes", kDefaultMaxModelBytes, largest_size,
                         result.max_model_bytes, error) ||
-            !read_limit(limits, "max_input_bytes", kDefaultMaxInputBytes, largest_size,
-                        result.max_input_bytes, error) ||
+            !read_limit(limits, "max_state_bytes", kDefaultMaxStateBytes, largest_size,
+                        result.max_state_bytes, error) ||
             !read_limit(limits, "model_pending_bytes", kDefaultModelPendingBytes, largest_int,
                         model_pending, error) ||
-            !read_limit(limits, "input_pending_bytes", kDefaultInputPendingBytes, largest_int,
-                        input_pending, error)) {
+            !read_limit(limits, "state_pending_bytes", kDefaultStatePendingBytes, largest_int,
+                        state_pending, error)) {
             return false;
         }
         // Safe: both values were checked to be at most the largest int.
         result.model_pending_bytes = static_cast<int>(model_pending);
-        result.input_pending_bytes = static_cast<int>(input_pending);
+        result.state_pending_bytes = static_cast<int>(state_pending);
 
         // The two optional root members. Note the names: "model" here is the
         // root-level startup file, not subjects.subscriptions.model (the NATS subject).

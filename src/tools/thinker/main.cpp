@@ -125,19 +125,26 @@ int main(int argc, char* argv[]) {
     }
 
     // Declaration order matters: locals are destroyed in reverse order, so
-    // `nats` (which stops all callbacks) is cleaned up BEFORE `state` and the
+    // `nats` (which stops all callbacks) is cleaned up BEFORE `shared` and the
     // two chunk inboxes, which the callbacks use. That way no callback can
     // touch a destroyed object.
-    shared_state state;
-    // The size limits come from the "limits" object of the runtime JSON.
-    chunk_inbox model_inbox(state, settings.max_model_bytes);  // reassembles model chunks
-    chunk_inbox state_inbox(state, settings.max_input_bytes);  // reassembles input chunks
+    shared_state shared;
+    // Each inbox glues the chunks of one subject back into a whole payload.
+    // The size limits come from the "limits" object of the runtime JSON, with
+    // any "default" already replaced by a real byte count. A transfer that
+    // announces more than its inbox's limit is refused.
+    //
+    // These are the max_* limits (size of ONE payload). The *_pending_bytes
+    // limits (size of the NATS queue) are applied when subscribing, inside
+    // connect_and_subscribe().
+    chunk_inbox model_inbox(shared, settings.max_model_bytes);  // reassembles model chunks
+    chunk_inbox state_inbox(shared, settings.max_state_bytes);  // reassembles state chunks
     nats_resources nats;
 
     // Step 3: connect (retrying as configured by the "retry" object) only after
-    // the complete runtime configuration has been checked. Connecting BEFORE the startup model is loaded means inputs that
-    // arrive during a slow load are queued instead of being lost.
-    if (!connect_and_subscribe(settings, state, model_inbox, state_inbox, nats)) {
+    // the complete runtime configuration has been checked. Connecting BEFORE the startup model is loaded means state
+    // messages that arrive during a slow load are queued instead of being lost.
+    if (!connect_and_subscribe(settings, shared, model_inbox, state_inbox, nats)) {
         std::cerr << "unable to connect to NATS after " << settings.retry_attempts
                   << " attempts\n";
         return 1;
@@ -150,6 +157,6 @@ int main(int argc, char* argv[]) {
 
     // Step 5: run until a shutdown message (status 0) or a fatal error
     // (status 1). Returning from main destroys `nats`, the chunk inboxes and
-    // `state` as described above.
-    return serve(settings, state, nats.connection, std::move(initial));
+    // `shared` as described above.
+    return serve(settings, shared, nats.connection, std::move(initial));
 }
