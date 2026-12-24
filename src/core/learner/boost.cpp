@@ -24,7 +24,7 @@
 //          similarity, too_similar
 //          sample_weights
 //      boost::hyperparams
-//          operator bool, json, load (text), load (parsed document)
+//          operator bool, json, load
 //      boost
 //          the two constructors, learn
 //
@@ -354,74 +354,6 @@ nlohmann::json boost::hyperparams::json() {
             {"max_similarity", max_similarity},
             // Moved, not copied: `budgets` is not needed afterwards.
             {"test_budgets", std::move(budgets)}};
-}
-
-// Loads the settings from JSON TEXT. This overload only does what needs the
-// text itself (syntax and duplicate keys), then hands the parsed document to
-// the other overload.
-bool boost::hyperparams::load(const std::string& text) {
-    // Declared outside the try block, because it is used after it.
-    nlohmann::json document;
-
-    try {
-        // nlohmann::json silently keeps only one of two equal keys, so they
-        // have to be caught while the text is being parsed.
-
-        // The keys seen so far in each object that is still open. It works
-        // as a stack: the innermost object is at the back.
-        std::vector<std::set<std::string>> keys;
-        // Whether any key was repeated, and its name. A separate flag
-        // is needed because "" is itself a legal key.
-        std::string duplicate;
-        bool has_duplicate = false;
-
-        // Called by the parser at each step of the document.
-        const nlohmann::json::parser_callback_t check =
-            [&](int /* depth */, nlohmann::json::parse_event_t event,
-                nlohmann::json& parsed) {
-                using event_t = nlohmann::json::parse_event_t;
-                if (event == event_t::object_start) {
-                    // "{": start a new, empty set of keys.
-                    keys.emplace_back();
-                } else if (event == event_t::object_end) {
-                    // "}": this object's keys no longer matter.
-                    keys.pop_back();
-                } else if (event == event_t::key) {
-                    // For a key event, `parsed` holds the key itself.
-                    const auto& key = parsed.get_ref<const std::string&>();
-                    // insert() reports false when the key was already there.
-                    if (!keys.back().insert(key).second) {
-                        has_duplicate = true;
-                        duplicate = key;
-                    }
-                }
-                // true means "keep this value": nothing is filtered out.
-                return true;
-            };
-
-        try {
-            document = nlohmann::json::parse(text, check);
-        } catch (const nlohmann::json::exception& error) {
-            // The base class is caught because bad text can raise more than
-            // parse_error (a number such as 1e999 raises out_of_range).
-            // Library exceptions must not escape, so convert it.
-            throw validation_error(std::string("invalid JSON: ") +
-                                   error.what());
-        }
-
-        // Report a repeated key only once parsing has finished.
-        if (has_duplicate) {
-            throw validation_error(duplicate + ": duplicate field");
-        }
-    } catch (const validation_error& error) {
-        // Only validation_error is caught. Anything else, such as
-        // std::bad_alloc, goes on to the caller.
-        std::clog << error.what() << '\n';
-        return false;
-    }
-
-    // Syntax and keys are fine; check the contents.
-    return load(document);
 }
 
 // Loads the settings from a parsed document. ALL OR NOTHING: *this changes

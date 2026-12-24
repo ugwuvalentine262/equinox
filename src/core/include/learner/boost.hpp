@@ -328,7 +328,8 @@ public:
         // Rules:
         //   * The root must be an object.
         //   * All ten fields are required. Any other field is an error.
-        //   * No duplicate fields.
+        //   * Duplicate fields are NOT checked here. A json object cannot
+        //     hold them, so a caller that parses text must check for them.
         //   * "test_budgets" as an array must be non-empty; each element is
         //     an object with exactly "complexity" and "attempts", both
         //     positive integers. "default" means {{1, 3}} as a whole; it is
@@ -346,16 +347,12 @@ public:
         //     accept any JSON number. Read it as a double and check the
         //     member's range.
         //
-        // Text overload: [PROPOSED] invalid JSON syntax counts as a
-        // validation_error (nlohmann::json::parse_error must not escape).
-        // IMPORTANT: nlohmann silently keeps only one of two duplicate keys,
-        // so duplicates MUST be detected while parsing, with a parser
-        // callback that records the keys seen in each object (including each
-        // test_budgets element). After that, delegate to the other overload.
-        bool load(const std::string& text);
-
-        // Same rules, for an already parsed document. Duplicate keys cannot
-        // be detected here, because a json object cannot contain them.
+        // Takes an already parsed document. Parsing text, including the
+        // check for duplicate keys, is the job of the caller.
+        //
+        // WARNING: nlohmann::json converts implicitly from a string, so
+        // load(text) still compiles. It does NOT parse the text: it fails
+        // because the root is not an object.
         bool load(const nlohmann::json& document);
     };
 
