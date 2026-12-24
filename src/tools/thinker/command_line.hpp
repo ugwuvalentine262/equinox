@@ -1,5 +1,5 @@
 // ============================================================================
-//  command_line.hpp
+//  thinker/command_line.hpp
 // ============================================================================
 //
 //  Command-line options, program name, author, version and the help text.

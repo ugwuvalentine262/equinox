@@ -1,5 +1,5 @@
 // ============================================================================
-//  runtime_config.hpp
+//  thinker/runtime_config.hpp
 // ============================================================================
 //
 //  The runtime JSON file given with -c / --config, and the log redirect.

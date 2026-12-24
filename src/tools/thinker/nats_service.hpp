@@ -1,5 +1,5 @@
 // ============================================================================
-//  nats_service.hpp
+//  thinker/nats_service.hpp
 // ============================================================================
 //
 //  Everything between NATS and the main thread: shared state, chunk inboxes,

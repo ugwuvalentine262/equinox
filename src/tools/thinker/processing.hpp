@@ -1,5 +1,5 @@
 // ============================================================================
-//  processing.hpp
+//  thinker/processing.hpp
 // ============================================================================
 //
 //  The real work: loading models, answering state messages and the main loop.
