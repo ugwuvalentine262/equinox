@@ -6,15 +6,6 @@
 //  trees using Equinox's CUSTOM boosting algorithm (this is NOT gradient
 //  boosting, and NOT to be assumed to be AdaBoost either).
 //
-//  HOW TO READ THE TAGS USED BELOW
-//
-//      (no tag)     Specified by the design of this header or of
-//                   <learner/tree.hpp>. Implement exactly.
-//      [PROPOSED]   A gap filled with a suggested behaviour so that boost.cpp
-//                   can be written. Confirm or change it.
-//      [OPEN]       NOT SPECIFIED. Do not guess; it must be decided before the
-//                   corresponding code can be written.
-//
 //  THE NAMES
 //
 //      equinox::boost            the MODEL (ensemble, serialization, ...)
@@ -112,7 +103,7 @@ public:
             static constexpr double        learning_rate = 1.0;
             static constexpr double        min_accuracy = 0.5;
             static constexpr double        min_precision = 0.5;
-            static constexpr std::uint32_t min_correct = 1;   // [PROPOSED]
+            static constexpr std::uint32_t min_correct = 1;
             static constexpr std::uint32_t max_retries = 3;
             static constexpr double        max_similarity = 0.7;
             static constexpr std::uint32_t max_population = 20;
@@ -155,7 +146,7 @@ public:
         // equinox::learner::tree::report::correct_count is less than it. It is not passed to
         // the tree learner.
         //
-        // Range: (0, UINT32_MAX]. Default: 1. [PROPOSED] Both.
+        // Range: (0, UINT32_MAX]. Default: 1.
         //
         // NOTE: a value above the number of training samples is valid by this
         // range, but then every tree is rejected.
@@ -261,7 +252,7 @@ public:
         // Returns the current values as a JSON object. It does not validate
         // and does not modify *this (although it is not declared const).
         //
-        // [PROPOSED] Use exactly the keys of the load() format below, with
+        // Use exactly the keys of the load() format below, with
         // actual values (never the string "default"), so that the result of a
         // valid hyperparams can be given back to load():
         //   {
@@ -306,7 +297,7 @@ public:
         // nlohmann::json) must not escape: check types before reading
         // values, or turn the exception into a validation_error.
         //
-        // [PROPOSED] All or nothing: parse into a local `hyperparams` and
+        // All or nothing: parse into a local `hyperparams` and
         // assign it to *this only if every check passes. On failure *this is
         // left unchanged.
         //
@@ -336,7 +327,7 @@ public:
         //     not accepted inside an element.
         //   * Every value must satisfy the range listed on its member.
         //
-        // Type checking ([PROPOSED]):
+        // Type checking:
         //   * Integer fields accept JSON integers only: reject booleans,
         //     strings other than "default", and floats such as 2.0.
         //   * Check sign and upper bound BEFORE narrowing to uint32_t, so
@@ -459,7 +450,7 @@ public:
     //          _report = report{};
     //      then set _report.params = hyperparams_ and _report.dataset_size
     //      to dataset_.size().
-    //   2. [PROPOSED] If !hyperparams_ (invalid) or !dataset_ (empty), return
+    //   2. If !hyperparams_ (invalid) or !dataset_ (empty), return
     //      an empty model. (This check matters: the tree learner performs no
     //      validation of its own.) An empty model is `equinox::boost{}`, and
     //      it converts to false.
@@ -510,7 +501,7 @@ public:
     //                   .learn(tree_report);
     //           `weights` and `tree_params` must be named variables; the tree
     //           learner rejects temporary datasets and weights.
-    //        b. [PROPOSED] If !model, stop; do not add it.
+    //        b. If !model, stop; do not add it.
     //        c. If tree_report.correct_count < hyperparams_.min_correct, or
     //           the similarity (see hyperparams::max_similarity) of
     //           tree_report to any report in _report.tree_reports is
