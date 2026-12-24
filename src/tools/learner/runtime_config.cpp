@@ -22,11 +22,29 @@ namespace {
 
 // Built-in default values for the three members of the "limits" object (online
 // mode). A member written as the string "default" in the runtime JSON receives
-// the matching value below. (See the "limits" description at the top of this
-// file for what each number controls.)
-constexpr std::uint64_t kDefaultMaxDatasetBytes = std::uint64_t{1} << 30;      // 1 GiB
-constexpr std::uint64_t kDefaultMaxModelBytes = std::uint64_t{1} << 30;        // 1 GiB
-constexpr std::uint64_t kDefaultDatasetPendingBytes = std::uint64_t{1} << 30;  // 1 GiB
+// the matching value below. A member written as a number uses that number
+// instead, so these constants never cap what the user may ask for.
+//
+// All three are 16 MiB = 16 * 1024 * 1024 = 16,777,216 bytes.
+//
+// How the expression works: `<< 24` shifts the number 1 left by 24 binary
+// places, which gives 2 to the power 24 = 16,777,216. The 1 is made a 64-bit
+// unsigned integer first, so the type matches what read_limit() expects.
+// `constexpr` means the value is fixed when the program is compiled.
+
+// Largest trainset message the learner accepts. A chunked transfer that
+// announces a bigger total size is refused.
+constexpr std::uint64_t kDefaultMaxTrainsetBytes = std::uint64_t{1} << 24;      // 16 MiB
+
+// Largest trained model the learner publishes. A bigger model is logged and
+// dropped, and the learner keeps running.
+constexpr std::uint64_t kDefaultMaxModelBytes = std::uint64_t{1} << 24;         // 16 MiB
+
+// How many bytes NATS may hold in the trainset subscription's queue while our
+// callback is still busy with an earlier chunk. Messages beyond this are
+// dropped by NATS, which spoils the whole transfer. This value also has to fit
+// in an `int` (at most 2147483647), and 16 MiB easily does.
+constexpr std::uint64_t kDefaultTrainsetPendingBytes = std::uint64_t{1} << 24;  // 16 MiB
 
 // Reads a REQUIRED non-empty string member of a JSON object.
 //
@@ -353,21 +371,35 @@ bool read_runtime_config(const std::string& path, runtime_config& result,
         }
 
         // The three size limits: each member is REQUIRED and is a byte count
-        // or the string "default". The pending limit must also fit an `int`,
-        // because that is what the NATS library takes.
+        // or the string "default" (which means 16 MiB for each of them):
+        //
+        //   max_trainset_bytes      largest trainset message accepted
+        //   max_model_bytes         largest trained model published
+        //   trainset_pending_bytes  NATS queue size for the trainset subject
+        //
+        // The pending limit must also fit an `int`, because that is what the
+        // NATS library takes. So it is checked against `largest_int`, while
+        // the other two may be anything a 64-bit unsigned number can hold.
         constexpr std::uint64_t largest_int = std::numeric_limits<int>::max();
         constexpr std::uint64_t largest_size = std::numeric_limits<std::uint64_t>::max();
-        std::uint64_t dataset_pending = 0;
-        if (!read_limit(limits, "max_dataset_bytes", kDefaultMaxDatasetBytes, largest_size,
-                        result.max_dataset_bytes, error) ||
+        // read_limit() always writes a 64-bit number, but the config stores
+        // the pending limit as an `int`. Read into this temporary first, then
+        // convert it once it is known to be in range.
+        std::uint64_t trainset_pending = 0;
+
+        // `||` stops at the first failing read, so `error` describes the first
+        // bad member.
+        if (!read_limit(limits, "max_trainset_bytes", kDefaultMaxTrainsetBytes, largest_size,
+                        result.max_trainset_bytes, error) ||
             !read_limit(limits, "max_model_bytes", kDefaultMaxModelBytes, largest_size,
                         result.max_model_bytes, error) ||
-            !read_limit(limits, "dataset_pending_bytes", kDefaultDatasetPendingBytes,
-                        largest_int, dataset_pending, error)) {
+            !read_limit(limits, "trainset_pending_bytes", kDefaultTrainsetPendingBytes,
+                        largest_int, trainset_pending, error)) {
             return false;
         }
-        // Safe: the value was checked to be at most the largest int.
-        result.dataset_pending_bytes = static_cast<int>(dataset_pending);
+        // Safe: the value was checked to be at most the largest int, so the
+        // conversion cannot wrap around into a different number.
+        result.trainset_pending_bytes = static_cast<int>(trainset_pending);
 
         // The address and port form the NATS URL.
         result.nats_url = "nats://" + address + ":" + std::to_string(port);

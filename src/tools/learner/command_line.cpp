@@ -183,9 +183,9 @@ RUNTIME CONFIGURATION: ONLINE TEMPLATE
     },
     "retry": {"delay_ms": 1000, "attempts": 5},
     "limits": {
-      "max_dataset_bytes": "default",
+      "max_trainset_bytes": "default",
       "max_model_bytes": "default",
-      "dataset_pending_bytes": 536870912
+      "trainset_pending_bytes": 16777216
     },
     "log": null
   }
@@ -193,8 +193,8 @@ RUNTIME CONFIGURATION: ONLINE TEMPLATE
   "nats"     "address" (text) and "port" (1 to 65535).
   "retry"    "attempts" = TOTAL connection attempts (1 or more) and
              "delay_ms" = pause between them (capped at one hour).
-  "limits"   all three required: bytes (1 or more) or "default" (1 GiB).
-             dataset_pending_bytes is at most 2147483647.
+  "limits"   all three required: bytes (1 or more) or "default" (16 MiB).
+             trainset_pending_bytes is at most 2147483647.
 
 HYPERPARAMETERS
   All ten are required; each is a value or "default".

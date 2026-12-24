@@ -317,11 +317,15 @@ bool connect_online(const runtime_config& settings, online_state& state,
                                               on_dataset, &dataset_inbox);
         }
         if (status == NATS_OK) {
-            // Allow a big burst of chunks to queue up (the byte limit comes
-            // from limits.dataset_pending_bytes). -1 removes the limit on the
-            // NUMBER of queued messages.
+            // Let a burst of chunks queue up while the callback is busy.
+            // The arguments are:
+            //   1. the trainset subscription;
+            //   2. the most MESSAGES that may wait: -1 means no limit;
+            //   3. the most BYTES that may wait: this comes from
+            //      limits.trainset_pending_bytes (16 MiB if "default").
+            // When the byte limit is reached NATS drops further messages.
             status = natsSubscription_SetPendingLimits(resources.dataset, -1,
-                                                       settings.dataset_pending_bytes);
+                                                       settings.trainset_pending_bytes);
         }
         if (status == NATS_OK) {
             status = natsConnection_Subscribe(&resources.shutdown, resources.connection,
@@ -499,8 +503,10 @@ int run_online(const runtime_config& settings) {
     // the chunk inbox, which the callbacks use. That way no callback can touch
     // a destroyed object.
     online_state state;
-    // The size limit comes from the "limits" object of the runtime JSON.
-    chunk_inbox dataset_inbox(state, settings.max_dataset_bytes);  // reassembles dataset chunks
+    // The size limit is limits.max_trainset_bytes from the runtime JSON
+    // (16 MiB if it says "default"). The chunk receiver inside the inbox
+    // refuses any transfer that announces a bigger total.
+    chunk_inbox dataset_inbox(state, settings.max_trainset_bytes);  // reassembles dataset chunks
     nats_resources resources;
 
     if (!connect_online(settings, state, dataset_inbox, resources)) {

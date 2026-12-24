@@ -85,9 +85,9 @@
 //    },
 //    "retry": {"delay_ms": 1000, "attempts": 5},
 //    "limits": {
-//      "max_dataset_bytes": "default",
+//      "max_trainset_bytes": "default",
 //      "max_model_bytes": "default",
-//      "dataset_pending_bytes": 536870912
+//      "trainset_pending_bytes": 16777216
 //    },
 //    "log": null
 //  }
@@ -151,9 +151,22 @@ struct runtime_config {
 
     // The "limits" object, already resolved: a "default" in the JSON has been
     // replaced by the built-in value, so these always hold real byte counts.
-    std::uint64_t max_dataset_bytes = 0;  // largest dataset payload accepted
-    std::uint64_t max_model_bytes = 0;    // largest trained model we publish
-    int dataset_pending_bytes = 0;        // NATS queue limit, dataset subscription
+    // The 0 written here is only a placeholder until the configuration has
+    // been read. The "default" value of each is 16 MiB (16,777,216 bytes),
+    // defined at the top of runtime_config.cpp.
+
+    // Largest trainset payload accepted, counted after all its chunks have
+    // been joined. JSON key: limits.max_trainset_bytes.
+    std::uint64_t max_trainset_bytes = 0;
+
+    // Largest trained model we publish; a bigger one is logged and dropped.
+    // JSON key: limits.max_model_bytes.
+    std::uint64_t max_model_bytes = 0;
+
+    // Most bytes NATS may queue for the trainset subscription. It is an `int`
+    // because the NATS library function takes an `int`.
+    // JSON key: limits.trainset_pending_bytes.
+    int trainset_pending_bytes = 0;
 
     // Used by both modes.
     std::optional<std::string> log_file;    // stderr redirect path, if any

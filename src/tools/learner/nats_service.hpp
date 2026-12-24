@@ -34,22 +34,30 @@
 //  the program stop at startup with exit status 1 and an explanation.
 //
 //      "limits": {
-//          "max_dataset_bytes":     number | "default",
+//          "max_trainset_bytes":     number | "default",
 //          "max_model_bytes":       number | "default",
-//          "dataset_pending_bytes": number | "default"
+//          "trainset_pending_bytes": number | "default"
 //      }
 //
-//    max_dataset_bytes      Largest trainset message we accept. A transfer
-//                           announcing more is refused, which also protects us
-//                           from corrupt chunk headers. Default: 1 GiB.
-//    max_model_bytes        Largest trained model we publish; a bigger one is
-//                           logged and dropped. Keep it equal to the
-//                           Equinox-thinker's limit. Default: 1 GiB.
-//    dataset_pending_bytes  How many bytes NATS may queue for the trainset
-//                           subscription while our callback is busy. When the
-//                           queue is full NATS silently drops messages, and one
-//                           lost chunk ruins the transfer. NATS takes a plain
-//                           `int`, so at most 2147483647. Default: 1 GiB.
+//    max_trainset_bytes      Largest trainset message we accept, measured
+//                            over the whole payload (all chunks together). A
+//                            transfer announcing more is refused, which also
+//                            protects us from corrupt chunk headers.
+//                            Default: 16 MiB (16777216 bytes).
+//
+//    max_model_bytes         Largest trained model we publish; a bigger one
+//                            is logged and dropped. Keep it equal to the
+//                            Equinox-thinker's limit.
+//                            Default: 16 MiB (16777216 bytes).
+//
+//    trainset_pending_bytes  How many bytes NATS may queue for the trainset
+//                            subscription while our callback is busy. When
+//                            the queue is full NATS drops messages, and one
+//                            lost chunk ruins the transfer. NATS takes a
+//                            plain `int`, so at most 2147483647. If you raise
+//                            max_trainset_bytes, consider raising this too,
+//                            because chunks can arrive in one fast burst.
+//                            Default: 16 MiB (16777216 bytes).
 //
 //  One dataset at a time: the program can only train while it is sitting idle.
 //  A dataset that arrives while another one is being processed (or is already
@@ -101,7 +109,7 @@
 //      as a whole. Plain NATS never redelivers, so the sender must send it
 //      again.
 //    * Limits (the "limits" object of the runtime JSON): a dataset announcing
-//      more than limits.max_dataset_bytes is refused (a corrupt header cannot
+//      more than limits.max_trainset_bytes is refused (a corrupt header cannot
 //      make us allocate absurd amounts of memory). A trained model bigger than
 //      limits.max_model_bytes is not published (the thinker would refuse it
 //      anyway): we log an error naming the size, DROP that model and keep
