@@ -1,5 +1,5 @@
 // ============================================================================
-//  nats_service.cpp
+//  learner/nats_service.cpp
 // ============================================================================
 //
 //  Shared state, callbacks, connection, publishing and the service loop.

@@ -1,5 +1,5 @@
 // ============================================================================
-//  runtime_config.cpp
+//  learner/runtime_config.cpp
 // ============================================================================
 //
 //  Loading and validating the runtime configuration.

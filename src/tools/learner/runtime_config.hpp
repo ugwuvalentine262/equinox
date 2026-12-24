@@ -1,5 +1,5 @@
 // ============================================================================
-//  runtime_config.hpp
+//  learner/runtime_config.hpp
 // ============================================================================
 //
 //  The settings read from the JSON file given with -c / --config.
