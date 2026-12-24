@@ -1,5 +1,5 @@
 // ============================================================================
-//  chunk_transfer.hpp : send / receive payloads bigger than NATS max_payload
+//  common/chunk_transfer.hpp : send / receive payloads bigger than NATS max_payload
 // ============================================================================
 //
 //  WHY THIS FILE EXISTS
