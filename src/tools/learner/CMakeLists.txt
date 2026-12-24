@@ -13,10 +13,19 @@
 # EquinoxLearner_VERSION_MINOR and EquinoxLearner_VERSION_PATCH).
 project(EquinoxLearner VERSION 1.0.0 LANGUAGES CXX)
 
-# The program's only source file. All the real work lives in equinox-core;
-# main.cpp is just the command-line / NATS front end.
+# The program's source files. The learning algorithm itself lives in
+# equinox-core; these files are the program around it. The headers are listed
+# so that IDEs show them in the project (they are not compiled on their own).
 add_executable(equinox-learner
-    main.cpp
+    main.cpp             # start-up: command line, settings, log, mode
+    command_line.cpp     # options, help text, version
+    command_line.hpp
+    runtime_config.cpp   # the -c JSON configuration file
+    runtime_config.hpp
+    processing.cpp       # datasets, training, testing, report, offline mode
+    processing.hpp
+    nats_service.cpp     # online mode (NATS, threads, shutdown)
+    nats_service.hpp
 )
 
 # Link against:
@@ -33,7 +42,7 @@ target_link_libraries(equinox-learner PRIVATE
 )
 
 # Expose the learner's version to the C++ code as three preprocessor macros.
-# These are plain integers, so in main.cpp they can be used like this:
+# These are plain integers, so in command_line.cpp they can be used like this:
 #
 #     #define PX_STR_(x) #x
 #     #define PX_STR(x)  PX_STR_(x)
