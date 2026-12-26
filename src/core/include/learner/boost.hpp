@@ -63,6 +63,7 @@
 #include <nlohmann/json.hpp>   // nlohmann::json
 
 #include <boost.hpp>           // equinox::boost (the model)
+#include <leafs.hpp>           // equinox::goal_concept_vector
 #include <dataset.hpp>         // equinox::dataset
 #include <tree.hpp>            // equinox::tree (the model of one tree)
 #include <learner/tree.hpp>    // equinox::learner::tree
@@ -133,6 +134,15 @@ public:
         // Default: {{1, 3}}.
         test_budget_list test_budgets = {
             {defaults::test_complexity, defaults::test_attempts}};
+
+        // The concept predicate of each goal tuple index: entry j is the
+        // concept for argument j of the goal. Passed to every tree
+        // unchanged, in the same order.
+        //
+        // Valid: NOT empty. The values themselves are not restricted.
+        // Default: EMPTY. A default-constructed hyperparams is therefore
+        // INVALID (converts to false) until this is filled in.
+        equinox::goal_concept_vector goal_concepts = {};
 
         // The maximum number of boosting stages, i.e. the upper bound on the
         // number of trees in the ensemble. Training stops earlier only if
@@ -227,6 +237,7 @@ public:
         //
         //   * test_budgets is not empty, and every entry has
         //     complexity > 0 and attempts > 0
+        //   * goal_concepts is not empty
         //   * max_population    > 0
         //   * min_correct       > 0
         //   * min_samples_leaf  > 0
@@ -252,6 +263,8 @@ public:
         // Returns the current values as a JSON object. It does not validate
         // and does not modify *this (although it is not declared const).
         //
+        // An empty goal_concepts is written as [].
+        //
         // Use exactly the keys of the load() format below, with
         // actual values (never the string "default"), so that the result of a
         // valid hyperparams can be given back to load():
@@ -260,7 +273,8 @@ public:
         //     "min_samples_split": ..., "min_samples_leaf": ...,
         //     "max_population": ..., "min_correct": ...,
         //     "max_retries": ..., "max_similarity": ...,
-        //     "test_budgets": [{"complexity": ..., "attempts": ...}, ...]
+        //     "test_budgets": [{"complexity": ..., "attempts": ...}, ...],
+        //     "goal_concepts": [..., ...]
         //   }
         //
         // Note: inside this struct the name `json` means this function. Spell
@@ -302,7 +316,8 @@ public:
         // left unchanged.
         //
         //  THE FORMAT. Each value is either a literal of the stated type or
-        //  the string "default" (exact, case-sensitive).
+        //  the string "default" (exact, case-sensitive), EXCEPT "goal_concepts",
+        //  which has no "default" form and must always be an array.
         //  {
         //      "learning_rate":     <number | "default">,
         //      "min_accuracy":      <number | "default">,
@@ -313,18 +328,23 @@ public:
         //      "min_correct":       <integer | "default">,
         //      "max_retries":       <integer | "default">,
         //      "max_similarity":    <number | "default">,
-        //      "test_budgets":      <array | "default">
+        //      "test_budgets":      <array | "default">,
+        //      "goal_concepts":     <array>
         //  }
         //
         // Rules:
         //   * The root must be an object.
-        //   * All ten fields are required. Any other field is an error.
+        //   * All eleven fields are required. Any other field is an error.
         //   * Duplicate fields are NOT checked here. A json object cannot
         //     hold them, so a caller that parses text must check for them.
         //   * "test_budgets" as an array must be non-empty; each element is
         //     an object with exactly "complexity" and "attempts", both
         //     positive integers. "default" means {{1, 3}} as a whole; it is
         //     not accepted inside an element.
+        //   * "goal_concepts" must be a non-empty array of integers in
+        //     [0, UINT32_MAX], checked like the integer fields below. The
+        //     string "default" is NOT accepted, neither for the whole field
+        //     nor inside it.
         //   * Every value must satisfy the range listed on its member.
         //
         // Type checking:
@@ -434,7 +454,7 @@ public:
 
     // Same, but copies `params` (which may therefore be a temporary) into
     // hyperparams_. No validation and no logging here. Copying test_budgets
-    // may throw std::bad_alloc.
+    // and goal_concepts may throw std::bad_alloc.
     boost(const equinox::dataset& dataset, const hyperparams& params);
 
     // ------------------------------------------------------------------------
@@ -460,7 +480,8 @@ public:
     //              hyperparams_.min_samples_split,
     //              hyperparams_.min_samples_leaf,
     //              hyperparams_.learning_rate,
-    //              hyperparams_.test_budgets);
+    //              hyperparams_.test_budgets,
+    //              hyperparams_.goal_concepts);
     //   4. Make the initial weights, a equinox::learner::tree::weights with one element per
     //      sample, using SAMPLE WEIGHTS below with every C[i] = 0. There is
     //      no ensemble yet, so no sample is classified correctly. This is

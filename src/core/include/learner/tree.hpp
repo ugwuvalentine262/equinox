@@ -28,6 +28,7 @@
 #include <vector>        // std::vector (weights, indexes, test budgets)
 
 #include <dataset.hpp>   // equinox::dataset (the training data)
+#include <leafs.hpp>     // equinox::goal_concept_vector
 #include <tree.hpp>      // equinox::tree (the model)
 
 namespace equinox::learner {
@@ -84,20 +85,24 @@ public:
         //     tree::hyperparams::hyperparams(std::uint32_t min_split,
         //                                    std::uint32_t min_leaf,
         //                                    double alpha,
-        //                                    test_budget_list budgets) noexcept
+        //                                    test_budget_list budgets,
+        //                                    equinox::goal_concept_vector concepts) noexcept
         //         : min_samples_split(min_split),
         //           min_samples_leaf(min_leaf),
         //           learning_rate(alpha),
-        //           test_budgets(std::move(budgets)) {}
+        //           test_budgets(std::move(budgets)),
+        //           goal_concepts(std::move(concepts)) {}
         //
-        // `budgets` is taken by value and moved into the member, so the
-        // constructor itself cannot throw. Making the argument (copying a
-        // list) may throw std::bad_alloc at the call site. Needs <utility>
+        // `budgets` and `concepts` are taken by value and moved into the
+        // members, so the constructor itself cannot throw. Making the
+        // arguments (copying a list) may throw std::bad_alloc at the call
+        // site. Needs <utility>
         // (std::move) in tree.cpp. Nothing is validated.
         hyperparams(std::uint32_t min_split,
                     std::uint32_t min_leaf,
                     double alpha,
-                    test_budget_list budgets) noexcept;
+                    test_budget_list budgets,
+                    equinox::goal_concept_vector concepts) noexcept;
 
         // The fewest samples a node must hold to be allowed to split. A
         // node with fewer is not split.
@@ -119,6 +124,17 @@ public:
         // order in which entries are used and the meaning of two entries
         // with the same complexity are NOT SPECIFIED YET.
         const test_budget_list test_budgets;
+
+        // The concept predicate of each goal tuple index: entry j is the
+        // concept for argument j of the goal atomic predicate (see
+        // equinox::goal_concept_vector in <leafs.hpp>).
+        //
+        // MUST NOT BE EMPTY: its size is the arity of the goal. Like every
+        // other setting, this is the CALLER's responsibility and is not
+        // verified here.
+        //
+        // It is const, so it cannot change after construction.
+        const equinox::goal_concept_vector goal_concepts;
     };
 
     // ---------------------------------------------------------------------
@@ -194,8 +210,8 @@ public:
     // The two references are bound and `params` is copied. The dataset and
     // the weights are not copied or read. Nothing is validated (not the
     // sizes, not the hyperparameters, and not that the weights sum to 1, see
-    // the alias `weights`). It is not noexcept: copying test_budgets
-    // allocates, so it may throw std::bad_alloc.
+    // the alias `weights`). It is not noexcept: copying test_budgets and
+    // goal_concepts allocates, so it may throw std::bad_alloc.
     //
     // LIFETIME: `data` and `sample_weights` must outlive the learner, and
     // must not be modified while the learner is using them. `params` has no
@@ -238,6 +254,8 @@ public:
     //   3. Build the node list and the leaf list from dataset_ and weights_,
     //      using the settings in hyperparams_ (see `hyperparams` for what
     //      each one means).
+    //      The leafs take their goal concepts (and so their arity) from
+    //      hyperparams_.goal_concepts.
     //      THE TRAINING ALGORITHM IS NOT SPECIFIED YET.
     //      While doing so, count the tests tried out in a local variable
     //      (see report::test_count).

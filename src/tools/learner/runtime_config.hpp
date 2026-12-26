@@ -25,9 +25,9 @@
 //  ---------------
 //  The tuning knobs of the learning algorithm. They are parsed and validated
 //  entirely by equinox::learner::boost::hyperparams::load(); this file never
-//  looks inside them and never repeats a default value. All TEN fields are
+//  looks inside them and never repeats a default value. All ELEVEN fields are
 //  required, unknown fields are refused, and each value is a literal or the
-//  string "default":
+//  string "default", except "goal_concepts", which has no "default":
 //
 //      "hyperparameters": {
 //          "learning_rate":     number  | "default",
@@ -40,7 +40,8 @@
 //          "max_retries":       integer | "default",
 //          "max_similarity":    number  | "default",
 //          "test_budgets":      [{"complexity": n, "attempts": n}, ...]
-//                               | "default"
+//                               | "default",
+//          "goal_concepts":     [n, ...]   (non-empty, one per goal argument)
 //      }
 //
 //  Where they come from:
@@ -63,7 +64,8 @@
 //      "min_precision": "default",     "min_samples_split": "default",
 //      "min_samples_leaf": "default",  "max_population": "default",
 //      "min_correct": "default",       "max_retries": "default",
-//      "max_similarity": "default",    "test_budgets": "default"
+//      "max_similarity": "default",    "test_budgets": "default",
+//      "goal_concepts": [0, 1]
 //    },
 //    "log": null,
 //    "report": null

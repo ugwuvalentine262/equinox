@@ -155,7 +155,8 @@ RUNTIME CONFIGURATION: OFFLINE TEMPLATE
       "min_precision": "default",     "min_samples_split": "default",
       "min_samples_leaf": "default",  "max_population": "default",
       "min_correct": "default",       "max_retries": "default",
-      "max_similarity": "default",    "test_budgets": "default"
+      "max_similarity": "default",    "test_budgets": "default",
+      "goal_concepts": [0, 1]
     },
     "log": null,
     "report": null
@@ -197,13 +198,16 @@ RUNTIME CONFIGURATION: ONLINE TEMPLATE
              trainset_pending_bytes is at most 2147483647.
 
 HYPERPARAMETERS
-  All ten are required; each is a value or "default".
+  All eleven are required; each is a value or "default", except
+  goal_concepts, which has no "default".
     learning_rate                                       number > 0
     min_accuracy, min_precision, max_similarity         number in (0, 1]
     max_population, min_correct, min_samples_leaf       integer > 0
     min_samples_split                                   integer >= 2
     max_retries                                         integer >= 0
     test_budgets   non-empty array of {"complexity": n, "attempts": n}
+    goal_concepts  non-empty array of integers >= 0, one concept per goal
+                   argument
 
 DUPLICATE KEYS
   Every JSON file and message is refused if any object repeats a key.

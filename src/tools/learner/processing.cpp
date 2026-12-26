@@ -211,6 +211,16 @@ std::string format_report(const learner_type::report* training,
             separator = ", ";
         }
 
+        // The goal concepts also stay on one line. The separator starts
+        // empty again, so there is no comma before the first one.
+        out << "],\n"
+            << "            \"goal_concepts\": [";
+        separator = "";
+        for (const auto concept_id : p.goal_concepts) {
+            out << separator << number(concept_id);
+            separator = ", ";
+        }
+
         // One setting per line, in the documented order.
         out << "],\n"
             << "            \"min_samples_leaf\": " << number(p.min_samples_leaf) << ",\n"
@@ -263,13 +273,30 @@ std::string format_report(const learner_type::report* training,
 }
 
 // Trains a model and fills `report`. Returns false (after logging) when the
+// number of goal concepts differs from the dataset's goal arity, or when the
 // learner produced an empty model.
+//
+// Both offline and online training come through here, so the arity check
+// covers both modes.
 //
 // The slow part is learn(): once started it cannot be stopped from outside.
 // The learner keeps a REFERENCE to `samples`, so the caller must pass a named
 // dataset that outlives this call (never a temporary).
 bool train_model(const dataset& samples, const hyperparameters& parameters,
                  model_type& model, learner_type::report& report) {
+    // There must be exactly one goal concept per goal argument. Neither
+    // load() can check this alone: the settings and the dataset are read
+    // separately, and this is the first place that has both.
+    //
+    // An empty dataset has no arity (goal_arity() is 0), so it is skipped
+    // here and left for the learner to refuse below.
+    if (samples && parameters.goal_concepts.size() != samples.goal_arity()) {
+        std::cerr << "goal_concepts has " << parameters.goal_concepts.size()
+                  << " entries, but the dataset's goal arity is "
+                  << samples.goal_arity() << '\n';
+        return false;
+    }
+
     learner_type learner(samples, parameters);  // copies the settings
     model = learner.learn(report);
 

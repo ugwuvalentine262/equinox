@@ -20,7 +20,8 @@
 //  LAYOUT OF THIS FILE
 //
 //      helpers (private to this file)
-//          is_default, read_integer, read_real, required, read_test_budgets
+//          is_default, read_integer, read_real, required, read_test_budgets,
+//          read_goal_concepts
 //          similarity, too_similar
 //          sample_weights
 //      boost::hyperparams
@@ -195,6 +196,33 @@ boost::hyperparams::test_budget_list read_test_budgets(const json& value) {
 }
 
 // ----------------------------------------------------------------------------
+// read_goal_concepts
+//
+// Converts the "goal_concepts" array into the vector the tree learner uses:
+// one concept predicate per goal tuple index, so the order is kept.
+//
+// There is NO "default" for this field: the string "default" is not an array
+// and is rejected here like any other string.
+// ----------------------------------------------------------------------------
+equinox::goal_concept_vector read_goal_concepts(const json& value) {
+    // The goal has at least one argument, so the array cannot be empty.
+    if (!value.is_array() || value.empty()) {
+        throw validation_error("goal_concepts: must be a non-empty array");
+    }
+
+    equinox::goal_concept_vector concepts;
+    // One allocation up front, since the final size is known.
+    concepts.reserve(value.size());
+
+    // Every element is an integer in [0, UINT32_MAX]. Zero is a valid id,
+    // and repeats are allowed: two arguments may share a concept.
+    for (const json& element : value) {
+        concepts.push_back(read_integer(element, "goal_concepts", 0));
+    }
+    return concepts;
+}
+
+// ----------------------------------------------------------------------------
 // similarity
 //
 // The number of indexes that `a` and `b` share, as a fraction of the length of
@@ -313,6 +341,12 @@ boost::hyperparams::operator bool() const {
         }
     }
 
+    // The goal concepts are empty by default and must be filled in. Their
+    // values are not restricted.
+    if (goal_concepts.empty()) {
+        return false;
+    }
+
     // max_retries is not listed: every value of it is valid, including 0.
     // The "> 0" comparisons are false for NaN, so NaN is rejected too.
     return max_population > 0 && min_correct > 0 && min_samples_leaf > 0 &&
@@ -353,7 +387,10 @@ nlohmann::json boost::hyperparams::json() {
             {"max_retries", max_retries},
             {"max_similarity", max_similarity},
             // Moved, not copied: `budgets` is not needed afterwards.
-            {"test_budgets", std::move(budgets)}};
+            {"test_budgets", std::move(budgets)},
+            // A vector of integers converts straight to a JSON array. An
+            // empty one is written as [].
+            {"goal_concepts", goal_concepts}};
 }
 
 // Loads the settings from a parsed document. ALL OR NOTHING: *this changes
@@ -370,7 +407,7 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
             "learning_rate",    "min_accuracy",     "min_precision",
             "min_samples_split", "min_samples_leaf", "max_population",
             "min_correct",      "max_retries",      "max_similarity",
-            "test_budgets"};
+            "test_budgets",     "goal_concepts"};
 
         // Reject unknown names, which also catches spelling mistakes.
         for (const auto& item : document.items()) {
@@ -380,7 +417,8 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
         }
 
         // Work on a local copy. It starts with the defaults, so "default"
-        // simply means "leave this member alone".
+        // simply means "leave this member alone". goal_concepts is the
+        // exception: it has no "default" form and is always read.
         hyperparams parsed;
 
         // Reads one real-valued field into `member`, range (0, maximum].
@@ -420,6 +458,11 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
         if (!is_default(budgets)) {
             parsed.test_budgets = read_test_budgets(budgets);
         }
+
+        // Required, and always a real array: is_default() is deliberately
+        // not asked here.
+        parsed.goal_concepts =
+            read_goal_concepts(required(document, "goal_concepts"));
 
         // Every check passed: replace the current settings in one step.
         *this = std::move(parsed);
@@ -469,7 +512,8 @@ equinox::boost boost::learn(report& _report) {
     // The ORDER of these arguments matters: two of them have the same type.
     const equinox::learner::tree::hyperparams tree_params(
         hyperparams_.min_samples_split, hyperparams_.min_samples_leaf,
-        hyperparams_.learning_rate, hyperparams_.test_budgets);
+        hyperparams_.learning_rate, hyperparams_.test_budgets,
+        hyperparams_.goal_concepts);
 
     // The number of samples; not zero, because of the check above.
     const std::size_t size = dataset_.size();
