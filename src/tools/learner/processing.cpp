@@ -280,8 +280,9 @@ std::string format_report(const learner_type::report* training,
 // covers both modes.
 //
 // The slow part is learn(): once started it cannot be stopped from outside.
-// The learner keeps a REFERENCE to `samples`, so the caller must pass a named
-// dataset that outlives this call (never a temporary).
+// The learner keeps CONST REFERENCES to `samples` and `parameters` and copies
+// neither, so both must outlive the learner and must not change during learn().
+// The learner is local to this function, so the caller's objects satisfy this.
 bool train_model(const dataset& samples, const hyperparameters& parameters,
                  model_type& model, learner_type::report& report) {
     // There must be exactly one goal concept per goal argument. Neither
@@ -297,7 +298,7 @@ bool train_model(const dataset& samples, const hyperparameters& parameters,
         return false;
     }
 
-    learner_type learner(samples, parameters);  // copies the settings
+    learner_type learner(samples, parameters);  // binds by const reference
     model = learner.learn(report);
 
     // An empty model converts to false: no tree was worth keeping.
