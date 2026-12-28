@@ -99,7 +99,7 @@
 //
 //  with one think() function that receives only the state. Its settings are
 //  thinker::boost::hyperparams, given
-//  to the constructor. Because the output type is the tree thinker's result,
+//  to the constructor and held by const reference. Because the output type is the tree thinker's result,
 //  a boost result can be merged with a tree result (or with another boost's
 //  result) using the same operator+=, can be exported with the same
 //  to_json(), and so on.
@@ -117,7 +117,7 @@
 #include <cstdint>           // std::uint32_t
 #include <stdexcept>         // std::runtime_error
 
-#include <nlohmann/json_fwd.hpp>  // nlohmann::json (declaration only)
+#include <nlohmann/json.hpp> // nlohmann::json
 
 #include <boost.hpp>         // equinox::boost (the model)
 #include <state.hpp>         // equinox::state (the thinker's input)
@@ -142,29 +142,30 @@ public:
     using input = equinox::state;
     using output = equinox::thinker::tree::result;
 
-    // The settings of a boost thinker, loadable from JSON. think() turns them
-    // into a thinker::tree::hyperparams for each tree. Here:
+    // The settings of a boost thinker, loadable from JSON.
+    //
+    // It INHERITS thinker::tree::hyperparams, so think() hands this very
+    // object to every tree thinker (no copy is made). Inherited members:
     //   filters             : which predicted tuples are accepted.
+    //                         Default {{}}, which accepts everything.
     //   max_tree_prediction : the limit of EACH TREE, not of the whole
-    //                         result.
+    //                         result. 0 gives no predictions. load() refuses
+    //                         more than limits::max_tree_prediction; code
+    //                         that sets it directly is NOT checked.
     //   goal_id             : the goal to predict. A model does not record
     //                         it, so it decides which trees count.
-    //   max_total_prediction: the max_count of the result (for to_json()).
-    struct hyperparams {
-        // The default values of the numeric hyperparameters. filters has no
-        // entry here: its default is written on the member itself.
-        struct defaults {
-            // The most predictions per tree: 50. This is the ONE place
-            // the number is written.
-            static constexpr std::size_t max_tree_prediction = 50;
-
+    // Added here:
+    //   max_total_prediction: the max_export_prediction of the result, i.e.
+    //                         the most predictions to_json() writes.
+    struct hyperparams : equinox::thinker::tree::hyperparams {
+        // The inherited defaults (max_tree_prediction and goal_id) plus the
+        // default of the setting added here. The inherited numbers are
+        // written only in thinker::tree::hyperparams::defaults and must not
+        // be repeated.
+        struct defaults : equinox::thinker::tree::hyperparams::defaults {
             // The most predictions of the whole boost result that are
             // written to JSON.
             static constexpr std::size_t max_total_prediction = 50;
-
-            // The goal id used when the caller sets none. 0 is also a legal
-            // id, so it does not mean "unset".
-            static constexpr std::uint32_t goal_id = 0;
         };
 
         // The largest values load() accepts, for members that have a limit
@@ -177,26 +178,12 @@ public:
             static constexpr std::size_t max_tree_prediction = 10000;
         };
 
-        // Which predicted tuples are accepted (see thinker::filters). The
-        // default {{}} is ONE element, an empty pattern, which accepts every
-        // tuple. It is NOT an empty set, which would accept nothing.
-        // (The type is qualified because the member has the same name.)
-        thinker::filters filters{{}};
-
-        // The max prediction of each tree. 0 is legal and gives no predictions.
-        // load() refuses more than limits::max_tree_prediction. Code that
-        // sets this member directly is NOT checked.
-        std::size_t max_tree_prediction = defaults::max_tree_prediction;
-
         // The most predictions of the whole boost result to export. think()
-        // passes it to the result constructor as `max_count`. It only limits
+        // passes it to the result constructor as `max_export_prediction`. It only limits
         // to_json(): the result still holds every prediction and its
         // total_prediction_count counts them all. 0 is legal and writes an
         // empty "predictions" list.
         std::size_t max_total_prediction = defaults::max_total_prediction;
-
-        // The id of the goal being predicted.
-        std::uint32_t goal_id = defaults::goal_id;
 
         // -----------------------------------------------------------------
         //  Loading from JSON
@@ -281,35 +268,35 @@ public:
     //  Construction
     // ---------------------------------------------------------------------
 
-    // Makes a thinker for `model` with the settings `settings`. They are
-    // COPIED (or moved) into the thinker and cannot change afterwards. They
-    // are not checked. May throw, as copying or moving the filters may
-    // allocate.
+    // Makes a thinker for `model` with the settings `settings`. The thinker
+    // copies NEITHER of them: it keeps a CONST REFERENCE to each. So both
+    // must stay alive for as long as this thinker is used, and neither may
+    // be modified (for instance by read() or load()) while think() runs. A
+    // change made to `settings` between two calls of think() IS seen by the
+    // next call. Thinking never modifies the model or the settings.
     //
-    // The thinker does NOT copy the model: it keeps a CONST REFERENCE, so
-    // `model` must stay alive, and must not be modified (for instance by
-    // read()), for as long as this thinker is used. Thinking never modifies
-    // the model.
+    // Nothing is checked, and nothing is allocated.
+    //
+    // There is NO constructor without settings: a reference cannot be bound
+    // to defaults that nobody owns. For the defaults, write
+    //     thinker::boost::hyperparams settings;   // must outlive thinker
+    //     thinker::boost thinker(model, settings);
+    // NOTE: the default goal_id is 0, so that predicts only goal 0.
     //
     // Implement by initialising model_ with `model` and hyperparams_ with
-    // std::move(settings).
-    boost(const equinox::boost& model, hyperparams settings);
+    // `settings`, in that order.
+    boost(const equinox::boost& model, const hyperparams& settings);
 
-    // The same, with the default hyperparams. NOTE: the default goal_id is
-    // 0, so this predicts only goal 0. Implement by delegating:
-    //     : boost(model, hyperparams{})
-    // `explicit` so that a model is never silently converted to a thinker.
-    explicit boost(const equinox::boost& model);
+    // A thinker built from a TEMPORARY model or TEMPORARY settings would
+    // keep a dangling reference. These overloads accept temporaries only to
+    // DELETE them, so `thinker::boost t(equinox::boost{}, settings);` does
+    // not compile.
+    boost(const equinox::boost&&, const hyperparams&) = delete;
+    boost(const equinox::boost&, const hyperparams&&) = delete;
 
-    // A thinker built from a TEMPORARY model would keep a dangling
-    // reference. These overloads accept temporaries only to DELETE them, so
-    // `thinker::boost t(equinox::boost{});` does not compile.
-    boost(const equinox::boost&&) = delete;
-    boost(const equinox::boost&&, hyperparams) = delete;
-
-    // Copying a thinker is fine (the copy refers to the same model and has
-    // its own copy of the hyperparams). Assignment is removed by the
-    // compiler because of the reference and const members.
+    // Copying a thinker is fine (the copy refers to the same model and the
+    // same settings). Assignment is removed by the compiler because of the
+    // references.
     boost(const boost&) = default;
 
     // ---------------------------------------------------------------------
@@ -324,7 +311,7 @@ public:
     //  1. START FROM AN EMPTY RESULT for the thinker's goal:
     //          result(hyperparams_.goal_id, limit,
     //                 hyperparams_.max_total_prediction)
-    //     Merging keeps this max_count, so to_json() on the returned result
+    //     Merging keeps this max_export_prediction, so to_json() on the returned result
     //     writes at most max_total_prediction predictions.
     //     This is the accumulator the tree results are merged into, and it is
     //     the answer as it stands if no tree contributes.
@@ -340,12 +327,10 @@ public:
     //         hyperparams_.goal_id: it is a rule for another goal.
     //
     //  4. LET EACH REMAINING TREE THINK:
-    //          equinox::thinker::tree(
-    //              member,
-    //              equinox::thinker::tree::hyperparams(
-    //                  hyperparams_.filters,
-    //                  hyperparams_.max_tree_prediction,
-    //                  hyperparams_.goal_id)).think(state)
+    //          equinox::thinker::tree(member, hyperparams_).think(state)
+    //     hyperparams_ IS A tree::hyperparams (by inheritance), so it binds
+    //     to the tree thinker's reference directly. Do NOT build a temporary
+    //     tree::hyperparams: that constructor is deleted.
     //     The tree thinker applies the filters and the limit.
     //
     //  5. MERGE its result into the accumulator with `+=`:
@@ -387,9 +372,10 @@ private:
     // because equinox::boost declares this class a friend.
     const equinox::boost& model_;
 
-    // The settings given to the constructor. Const: they are fixed for the
-    // life of the thinker.
-    const hyperparams hyperparams_;
+    // The settings given to the constructor. NOT OWNED: a const reference,
+    // so this thinker can never change them, and their owner must keep them
+    // alive. Declared after model_, so initialise in that order.
+    const hyperparams& hyperparams_;
 };
 
 } // namespace equinox::thinker

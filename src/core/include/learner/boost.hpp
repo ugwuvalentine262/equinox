@@ -21,8 +21,8 @@
 //
 //  DESIGN
 //
-//    1. A `learner::boost` holds a reference to the dataset and its own copy
-//       of the boosting hyper-parameters, and exposes a single `learn()`.
+//    1. A `learner::boost` holds references to the dataset and to the
+//       boosting hyper-parameters, and exposes a single `learn()`.
 //
 //    2. `learn(report)` returns a trained `equinox::boost`. It populates that
 //       model's `ensemble_` one stage at a time, growing at most
@@ -63,25 +63,26 @@
 #include <nlohmann/json.hpp>   // nlohmann::json
 
 #include <boost.hpp>           // equinox::boost (the model)
-#include <leafs.hpp>           // equinox::goal_concept_vector
-#include <dataset.hpp>         // equinox::dataset
-#include <tree.hpp>            // equinox::tree (the model of one tree)
 #include <learner/tree.hpp>    // equinox::learner::tree
 
 // boost.cpp will also need (depending on the choices made):
+//   <dataset.hpp>  to read the dataset (only forward declared here)
 //   <iostream>   std::clog for load() errors
 //   <cmath>      std::exp
 //   <thinker/tree.hpp>  equinox::thinker::tree, to evaluate the ensemble
 //   <limits>     std::numeric_limits<double>::max() and <std::uint32_t>::max()
 //   <utility>    std::move
 
+// Forward declaration: only references to a dataset are used here.
+namespace equinox { class dataset; }
+
 namespace equinox::learner {
 
 // ----------------------------------------------------------------------------
 // learner::boost
 //
-// The learner for the whole ensemble. It does not own the dataset. It does own
-// a copy of its hyperparameters.
+// The learner for the whole ensemble. It owns neither the dataset nor the
+// hyperparameters.
 // ----------------------------------------------------------------------------
 class boost {
 
@@ -90,17 +91,19 @@ public:
     // ========================================================================
     //  hyperparams
     //
-    //  Plain, mutable, default-constructible settings. Unlike
-    //  equinox::learner::tree::hyperparams, every member has a default and can be changed.
-    //  Changing them may make them invalid; validity is queried with
-    //  `operator bool`.
+    //  Plain, mutable, default-constructible settings. It is derived from
+    //  equinox::learner::tree::hyperparams, which provides test_budgets,
+    //  min_samples_split, min_samples_leaf (see nodes.hpp) and goal_concepts
+    //  (see tree.hpp), with their defaults and the types test_budget and
+    //  test_budget_list. Changing members may make them invalid; validity is
+    //  queried with `operator bool`.
     // ========================================================================
-    struct hyperparams {
+    struct hyperparams : equinox::learner::tree::hyperparams {
 
-        // The default value of each setting. These are the ONLY source of the
-        // defaults: load() must use them for "default" and must not repeat
-        // the literal numbers.
-        struct defaults {
+        // The inherited defaults plus those of the boosting settings. These
+        // are the ONLY source of the defaults: load() must use them for
+        // "default" and must not repeat the literal numbers.
+        struct defaults : equinox::learner::tree::hyperparams::defaults {
             static constexpr double        learning_rate = 1.0;
             static constexpr double        min_accuracy = 0.5;
             static constexpr double        min_precision = 0.5;
@@ -108,41 +111,7 @@ public:
             static constexpr std::uint32_t max_retries = 3;
             static constexpr double        max_similarity = 0.7;
             static constexpr std::uint32_t max_population = 20;
-            // The single entry of the default `test_budgets`.
-            static constexpr std::uint32_t test_complexity = 1;
-            static constexpr std::uint32_t test_attempts = 3;
-            static constexpr std::uint32_t min_samples_split = 2;
-            static constexpr std::uint32_t min_samples_leaf = 1;
         };
-
-        // The same types the tree learner uses, so the list can be passed
-        // straight to equinox::learner::tree::hyperparams.
-        //
-        // test_budget is an aggregate: { complexity, attempts }.
-        using test_budget = equinox::learner::tree::hyperparams::test_budget;
-        using test_budget_list = equinox::learner::tree::hyperparams::test_budget_list;
-
-        // Controls the generation of the tests used for splitting: each
-        // entry asks for `attempts` tests of the given `complexity`, where
-        // complexity is the number of conditions in a test (1 is a single
-        // condition; n is the AND of n conditions).
-        //
-        // Passed to every tree unchanged, in the same order.
-        //
-        // Valid: at least one entry, and every `complexity` and `attempts`
-        // strictly positive. Repeated complexities are not rejected.
-        // Default: {{1, 3}}.
-        test_budget_list test_budgets = {
-            {defaults::test_complexity, defaults::test_attempts}};
-
-        // The concept predicate of each goal tuple index: entry j is the
-        // concept for argument j of the goal. Passed to every tree
-        // unchanged, in the same order.
-        //
-        // Valid: NOT empty. The values themselves are not restricted.
-        // Default: EMPTY. A default-constructed hyperparams is therefore
-        // INVALID (converts to false) until this is filled in.
-        equinox::goal_concept_vector goal_concepts = {};
 
         // The maximum number of boosting stages, i.e. the upper bound on the
         // number of trees in the ensemble. Training stops earlier only if
@@ -191,20 +160,8 @@ public:
         // Default: 0.7. With 1.0, no tree is ever rejected for similarity.
         double max_similarity = defaults::max_similarity;
 
-        // The minimum number of samples required at any leaf of a tree.
-        // Passed to every tree unchanged.
-        //
-        // Range: (0, UINT32_MAX]. Default: 1.
-        std::uint32_t min_samples_leaf = defaults::min_samples_leaf;
-
-        // The minimum number of samples a node needs before it may be split.
-        // Passed to every tree unchanged.
-        //
-        // Range: [2, UINT32_MAX]. Default: 2.
-        std::uint32_t min_samples_split = defaults::min_samples_split;
-
         // The learning rate, which controls the speed of learning. It is
-        // passed to each tree as equinox::learner::tree::hyperparams::learning_rate, and it
+        // NOT passed to the trees. It
         // scales the prediction scores (each between 0 and 1) in the weight
         // update (see learn()).
         //
@@ -228,6 +185,16 @@ public:
         // Range: (0, 1]. NaN and infinity are invalid.
         // Default: 0.5.
         double min_precision = defaults::min_precision;
+
+    public:
+        // --------------------------------------------------------------------
+        //  Constructor
+        // --------------------------------------------------------------------
+        // Declared so that this struct is NOT an aggregate in C++20. Without
+        // it, `hyperparams{}` and `report{}` would initialize the base
+        // directly, and its constructor is protected, so they would not
+        // compile.
+        hyperparams() = default;
 
     public:
         // --------------------------------------------------------------------
@@ -433,9 +400,9 @@ private:
     //     dataset_.goal_id()       the goal id of the whole dataset
     const dataset& dataset_;
 
-    // The learner's own copy of the hyperparameters. Declared after dataset_,
-    // so list the initializers in that order.
-    hyperparams hyperparams_;
+    // The hyperparameters. Not owned. Declared after dataset_, so list the
+    // initializers in that order.
+    const hyperparams& hyperparams_;
 
 public:
 
@@ -443,19 +410,19 @@ public:
     // Constructors
     // ------------------------------------------------------------------------
 
-    // Binds `dataset` and default-constructs the hyperparameters. Implement
-    // with a member initializer list and an empty body. The dataset is not
-    // read or validated here. It must outlive the learner.
+    // Binds `dataset` and `params`. Implement with a member initializer list
+    // and an empty body. Nothing is copied, read, validated or logged. Both
+    // must outlive the learner and must not change during learn().
     //
-    // NOTE: unlike equinox::learner::tree, temporaries are not deleted as arguments
-    // here, so passing a temporary dataset compiles and leaves dataset_
-    // dangling. Callers must not do that.
-    boost(const equinox::dataset& dataset);
-
-    // Same, but copies `params` (which may therefore be a temporary) into
-    // hyperparams_. No validation and no logging here. Copying test_budgets
-    // and goal_concepts may throw std::bad_alloc.
+    // There is no constructor without params: a reference cannot be bound
+    // to defaults that nobody owns.
+    //
+    // NOTE: a temporary dataset is not deleted as an argument, so passing
+    // one compiles and leaves dataset_ dangling. Callers must not do that.
     boost(const equinox::dataset& dataset, const hyperparams& params);
+
+    // DELETED: temporary hyperparams would leave hyperparams_ dangling.
+    boost(const equinox::dataset& dataset, const hyperparams&& params) = delete;
 
     // ------------------------------------------------------------------------
     // Training
@@ -474,16 +441,10 @@ public:
     //      an empty model. (This check matters: the tree learner performs no
     //      validation of its own.) An empty model is `equinox::boost{}`, and
     //      it converts to false.
-    //   3. Make the tree settings once. There is no default constructor and
-    //      the argument ORDER matters:
-    //          const equinox::learner::tree::hyperparams tree_params(
-    //              hyperparams_.min_samples_split,
-    //              hyperparams_.min_samples_leaf,
-    //              hyperparams_.learning_rate,
-    //              hyperparams_.test_budgets,
-    //              hyperparams_.goal_concepts);
-    //   4. Make the initial weights, a equinox::learner::tree::weights with one element per
-    //      sample, using SAMPLE WEIGHTS below with every C[i] = 0. There is
+    //   3. No separate tree settings are needed: hyperparams_ is a
+    //      equinox::learner::tree::hyperparams (by inheritance).
+    //   4. Make the initial weights, an equinox::learner::weights (see nodes.hpp) with one
+    //      element per sample, using SAMPLE WEIGHTS below with every C[i] = 0. There is
     //      no ensemble yet, so no sample is classified correctly. This is
     //      the softmax of the certainties.
     //
@@ -518,10 +479,10 @@ public:
     //      count towards it), do one stage:
     //        a. equinox::learner::tree::report tree_report;
     //           equinox::tree model =
-    //               equinox::learner::tree(dataset_, weights, tree_params)
+    //               equinox::learner::tree(dataset_, weights, hyperparams_)
     //                   .learn(tree_report);
-    //           `weights` and `tree_params` must be named variables; the tree
-    //           learner rejects temporary datasets and weights.
+    //           `weights` must be a named variable; the tree learner rejects
+    //           temporary arguments.
     //        b. If !model, stop; do not add it.
     //        c. If tree_report.correct_count < hyperparams_.min_correct, or
     //           the similarity (see hyperparams::max_similarity) of

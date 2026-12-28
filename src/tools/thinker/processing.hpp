@@ -129,8 +129,8 @@ namespace equinox::thinker {
 
 // The model is the only thing that stays between state messages. A thinker is NOT
 // stored with it: the settings (goal id included) come with each state message, and a
-// thinker is cheap to build (it keeps a reference to the model and its own
-// settings).
+// thinker is cheap to build (it keeps const references to the model and the
+// settings, and copies neither).
 //
 // std::unique_ptr<T> is a smart pointer: it owns a heap object and deletes it
 // automatically, so we never write `delete` by hand.

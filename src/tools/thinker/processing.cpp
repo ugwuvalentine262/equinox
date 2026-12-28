@@ -156,10 +156,11 @@ bool process_state(const std::string& payload, const equinox::boost& model,
     // Thinking and exporting allocate memory, so they may throw. One greedy
     // state message must not take the whole service down.
     try {
-        // A light object for this state message's settings. It only REFERS to
-        // `model`, and takes over the settings (moved, so the filters are not
-        // copied). `decoded.settings` must not be used after this line.
-        const equinox::thinker::boost thinker(model, std::move(decoded.settings));
+        // A light object for this state message. It copies nothing: it keeps a
+        // const reference to `model` and to `decoded.settings`, which both
+        // outlive it. (Passing a temporary or std::move()d settings would not
+        // compile.)
+        const equinox::thinker::boost thinker(model, decoded.settings);
 
         // The slow step. The goal id, the filters and both limits all come
         // from the settings above. Once started it cannot be stopped.

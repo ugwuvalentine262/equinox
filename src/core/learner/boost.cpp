@@ -27,7 +27,7 @@
 //      boost::hyperparams
 //          operator bool, json, load
 //      boost
-//          the two constructors, learn
+//          the constructor, learn
 //
 //  NOT IN THIS FILE: read() and write() are members of the MODEL,
 //  equinox::boost, and belong in the model's own boost.cpp.
@@ -42,6 +42,10 @@
 #include <limits>      // std::numeric_limits
 #include <set>         // std::set
 #include <utility>     // std::move
+
+// The header only forward declares the dataset. Reading its samples needs the
+// full definition.
+#include <dataset.hpp>       // equinox::dataset
 
 // The header only needs to know about trees being learned. Evaluating the
 // ensemble also needs the inference side, so it is included here.
@@ -228,8 +232,8 @@ equinox::goal_concept_vector read_goal_concepts(const json& value) {
 // The number of indexes that `a` and `b` share, as a fraction of the length of
 // the longer one, in [0, 1]. Both must be sorted ascending with no duplicates.
 // ----------------------------------------------------------------------------
-double similarity(const equinox::learner::tree::sample_indexes& a,
-                  const equinox::learner::tree::sample_indexes& b) {
+double similarity(const equinox::learner::sample_indexes& a,
+                  const equinox::learner::sample_indexes& b) {
     const std::size_t longer = std::max(a.size(), b.size());
     // Two empty lists: nothing to compare, and no division by zero.
     if (longer == 0) {
@@ -286,12 +290,12 @@ bool too_similar(
 // Preconditions: `data` is not empty, and correct_scores has one element per
 // sample. The returned weights sum to 1, which the tree learner assumes.
 // ----------------------------------------------------------------------------
-equinox::learner::tree::weights sample_weights(
+equinox::learner::weights sample_weights(
     const equinox::dataset& data, double learning_rate,
     const std::vector<double>& correct_scores) {
     // One weight per sample. The vector first holds z, then is turned into
     // the weights in place, so no second buffer is needed.
-    equinox::learner::tree::weights weights(data.size());
+    equinox::learner::weights weights(data.size());
 
     // Pass 1: compute every z[i].
     for (std::size_t i = 0; i < data.size(); ++i) {
@@ -478,12 +482,10 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
 // boost
 // ----------------------------------------------------------------------------
 
-// Binds the dataset and uses the default settings. The dataset is not read or
-// validated here. It is held by reference, so it must outlive the learner.
-boost::boost(const equinox::dataset& dataset) : dataset_(dataset) {}
-
-// The same, with the learner's own copy of the caller's settings. The
-// initializers follow the order in which the members are declared.
+// Binds the learner to the dataset and the settings. Nothing is copied, read
+// or validated. Both are held by REFERENCE, so they must outlive the learner
+// and must not change during learn(). The initializers follow the order in
+// which the members are declared.
 boost::boost(const equinox::dataset& dataset, const hyperparams& params)
     : dataset_(dataset), hyperparams_(params) {}
 
@@ -509,11 +511,9 @@ equinox::boost boost::learn(report& _report) {
     }
 
     // ---- Step 3: the settings shared by every tree ----
-    // The ORDER of these arguments matters: two of them have the same type.
-    const equinox::learner::tree::hyperparams tree_params(
-        hyperparams_.min_samples_split, hyperparams_.min_samples_leaf,
-        hyperparams_.learning_rate, hyperparams_.test_budgets,
-        hyperparams_.goal_concepts);
+    // Nothing to build: boost::hyperparams derives from
+    // learner::tree::hyperparams, so hyperparams_ is handed to each tree
+    // learner as it is (step 5a). The tree sees only the inherited members.
 
     // The number of samples; not zero, because of the check above.
     const std::size_t size = dataset_.size();
@@ -524,7 +524,7 @@ equinox::boost boost::learn(report& _report) {
     std::vector<double> correct_scores(size, 0.0);
     // A named variable: the tree learner rejects temporary weights, and it
     // keeps only a reference to them.
-    equinox::learner::tree::weights weights = sample_weights(
+    equinox::learner::weights weights = sample_weights(
         dataset_, hyperparams_.learning_rate, correct_scores);
 
     // The merged result of the ensemble for every sample. Each accepted tree
@@ -543,7 +543,7 @@ equinox::boost boost::learn(report& _report) {
         // tree_report and returns the tree.
         equinox::learner::tree::report tree_report;
         equinox::tree stage =
-            equinox::learner::tree(dataset_, weights, tree_params)
+            equinox::learner::tree(dataset_, weights, hyperparams_)
                 .learn(tree_report);
 
         // 5b. An empty tree means the tree learner failed: stop, and keep

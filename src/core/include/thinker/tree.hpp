@@ -53,28 +53,52 @@ public:
     //  struct hyperparams
     // ---------------------------------------------------------------------
 
-    // The hyperparameters of a thinker. All three are CONST and have NO
-    // default values: every one must be given to the constructor. (Loading
-    // from JSON is done by thinker::boost::hyperparams.)
+    // The hyperparameters of a tree thinker: the settings that control what
+    // think() predicts.
+    //
+    // The struct is an aggregate: no constructor is declared, and every
+    // member has a default. hyperparams{ filters, limit, goal_id } sets
+    // them in declaration order.
+    //
+    // NONE of the members is const. They can be changed after construction,
+    // and whole objects can be copy- and move-assigned.
+    //
+    // thinker::boost::hyperparams INHERITS from this struct, so a boost
+    // thinker's settings can be given straight to a tree thinker, without
+    // copying them.
+    //
+    // NOTE: a thinker keeps a REFERENCE to these settings (see the
+    // constructor of thinker::tree), so do not change them while a thinker
+    // is using them in think().
+    //
+    // Nothing here is validated. (Loading from JSON is done by
+    // thinker::boost::hyperparams.)
     struct hyperparams {
-        // Which predicted tuples are accepted (see thinker::filters). Must
-        // hold at least one pattern; this is not checked.
+        // The default values of the numeric members. This is the ONE place
+        // these numbers are written. boost::hyperparams::defaults INHERITS
+        // from this struct. `filters` has no entry here: its default is
+        // written on the member itself.
+        struct defaults {
+            // The most predictions of ONE tree.
+            static constexpr std::size_t max_tree_prediction = 50;
+
+            // The goal id used when the caller sets none. 0 is also a legal
+            // id, so it does not mean "unset".
+            static constexpr std::uint32_t goal_id = 0;
+        };
+
+        // Which predicted tuples are accepted (see thinker::filters). The
+        // default {{}} is ONE element, an empty pattern, which accepts every
+        // tuple. It is NOT an empty set, which would accept nothing.
         // (The type is qualified because the member has the same name.)
-        const thinker::filters filters;
+        thinker::filters filters{{}};
 
         // The max prediction of each tree. 0 is legal and gives no
         // predictions.
-        const std::size_t max_tree_prediction;
+        std::size_t max_tree_prediction = defaults::max_tree_prediction;
 
         // The id of the goal being predicted.
-        const std::uint32_t goal_id;
-
-        // Stores the three values unchanged, without checking them. May
-        // throw std::bad_alloc, as copying the filters allocates. Implement
-        // by initialising each member from the parameter of the same name.
-        hyperparams(thinker::filters filters,
-                    std::size_t max_tree_prediction,
-                    std::uint32_t goal_id);
+        std::uint32_t goal_id = defaults::goal_id;
     };
 
     // ---------------------------------------------------------------------
@@ -113,8 +137,8 @@ public:
     //  n is the number of trees (thinker outputs, called SOURCES) that
     //  produced exactly n predictions. A result returned by think() is ONE
     //  source; a result built by hand has none (all entries 0). Its length
-    //  is max prediction + 1, because a tree produces between 0 and max
-    //  prediction predictions. The max prediction is NOT stored: it only
+    //  is max_tree_prediction + 1, because a tree produces between 0 and max
+    //  prediction predictions. max_tree_prediction is NOT stored: it only
     //  sets the length of the histogram when the result is made. Merging
     //  results adds their histograms (see operator+=).
     //
@@ -169,33 +193,44 @@ public:
         //  Construction
         // -----------------------------------------------------------------
 
-        // Makes an EMPTY result for the goal whose id is `goal_id`. The
-        // histogram is made with max_prediction + 1 entries, all 0 (entries
-        // 0 to max_prediction, see the overview). `max_prediction` has NO
-        // default: the caller must always give it. It is NOT stored and NOT
-        // checked here. 0 is legal: the histogram then has its single entry 0, and
-        // this is the empty result think() returns for a limit of 0.
+        // Makes an EMPTY result for the goal whose id is `goal_id`.
         //
-        // `max_count` is the most predictions to_json() writes. It is STORED
-        // (in max_count_), has no default and is not checked. It only limits
-        // the export: the result itself may hold more predictions. 0 is
-        // legal and writes an empty list.
+        // PARAMETERS
         //
-        // The id identifies which goal this result talks about and decides
-        // which results may be merged (see operator+=). All 32-bit values
-        // are legal ids.
+        //   goal_id
+        //       Identifies which goal this result talks about and decides
+        //       which results may be merged (see operator+=). All 32-bit
+        //       values are legal ids. It has no default.
+        //
+        //   max_tree_prediction        (default 0)
+        //       The most predictions ONE TREE can produce. It only sets the
+        //       length of the histogram, which is made with
+        //       max_tree_prediction + 1 entries (0 to max_tree_prediction,
+        //       see the overview), all 0. It is NOT stored and NOT checked.
+        //       It does NOT limit how many predictions the result can hold.
+        //       With 0 the histogram has its single entry 0; merging a
+        //       result with a longer histogram extends it (see operator+=).
+        //
+        //   max_export_prediction      (default 0)
+        //       The most predictions to_json() WRITES. It is STORED (in
+        //       max_export_prediction_) and not checked. It only limits the
+        //       export: the result itself may hold more predictions.
+        //       WARNING: with the default 0, to_json() writes an empty
+        //       "predictions" list. Give a value if you want predictions in
+        //       the JSON. Merging does not change it (see operator+=).
         //
         // A new result has no predictions, no tops and no sources (every
         // histogram entry is 0).
         //
         // Neither stored value is constant: they change when another result is
         // assigned to this one (`a = b;` makes `a` a copy of `b`). There is
-        // no setter. `explicit` so that a braced list of integers is never
-        // silently turned into a result.
+        // no setter. `explicit` so that an integer or a braced list of
+        // integers is never silently turned into a result.
         //
         // May throw std::bad_alloc (the histogram is allocated).
-        explicit result(std::uint32_t goal_id, std::size_t max_prediction,
-                        std::size_t max_count);
+        explicit result(std::uint32_t goal_id,
+                        std::size_t max_tree_prediction = 0,
+                        std::size_t max_export_prediction = 0);
 
         // -----------------------------------------------------------------
         //  Getter
@@ -243,7 +278,7 @@ public:
         //    aliasing), because it would otherwise modify the map it is
         //    iterating over.
         //
-        //  * max_count_ of `this` is kept; that of `other` is ignored.
+        //  * max_export_prediction_ of `this` is kept; that of `other` is ignored.
         // May throw std::bad_alloc, like any operation that allocates.
         result& operator+=(const result& other);
 
@@ -277,9 +312,9 @@ public:
         // -----------------------------------------------------------------
 
         // Replaces the content of `out` by the JSON text of the result,
-        // listing at most max_count_ predictions (set by the constructor).
+        // listing at most max_export_prediction_ predictions (set by the constructor).
         //
-        // WHICH predictions: the first max_count_ predictions in the order
+        // WHICH predictions: the first max_export_prediction_ predictions in the order
         // below, written in that order:
         //   1. DESCENDING true score;
         //   2. if the true scores are equal, DESCENDING votes;
@@ -288,13 +323,13 @@ public:
         // compare equal with == (no tolerance). Tuples are distinct keys, so
         // the order is total: the output is always the same for the same
         // records (it does not depend on insertion order). With
-        // max_count_ == 0 the list is empty; with max_count_ >=
+        // max_export_prediction_ == 0 the list is empty; with max_export_prediction_ >=
         // prediction_count() every prediction is written.
         //
         // THE FORMAT. Indentation is 4 SPACES per level (never a tab
         // character). Each prediction, and each histogram entry, occupies ONE
         // line. There is no trailing newline after the closing brace.
-        // Example (a result with 87 predictions, written with max_count_
+        // Example (a result with 87 predictions, written with max_export_prediction_
         // == 3):
         //
         //  {
@@ -325,9 +360,9 @@ public:
         //  * "goal_id"    : goal_id() as an unsigned decimal integer.
         //  * "total_prediction_count" : prediction_count(), i.e. ALL the
         //    distinct predictions in the result, independently of
-        //    max_count_, as an unsigned decimal integer.
+        //    max_export_prediction_, as an unsigned decimal integer.
         //  * "prediction_count" : the number of predictions written in the
-        //    "predictions" list, i.e. the smaller of max_count_ and
+        //    "predictions" list, i.e. the smaller of max_export_prediction_ and
         //    prediction_count(), as an unsigned decimal integer.
         //    The two counts are written after "goal_id" and before
         //    "predictions": "total_prediction_count" first, then
@@ -340,7 +375,7 @@ public:
         //    (how many times the prediction was added).
         //  * "tuple"      : the goal's constants as unsigned decimal integers.
         //  * "prediction_histogram" : the histogram, written AFTER
-        //    "predictions", independently of max_count_ (always complete).
+        //    "predictions", independently of max_export_prediction_ (always complete).
         //    One object per histogram entry n whose value is not 0, in
         //    ASCENDING order of n; zero entries are skipped. In each object
         //    "predictions" is n (how many predictions a tree produced) and
@@ -410,7 +445,7 @@ public:
         // The most predictions to_json() writes. Set by the constructor.
         // operator+= does NOT change it: a merged result keeps the value of
         // the left-hand side.
-        std::size_t max_count_;
+        std::size_t max_export_prediction_;
 
         // The predictions: tuple -> record {votes, score}. Every record has
         // votes >= 1 and score > 0.
@@ -430,11 +465,11 @@ public:
 
         // The histogram described in the overview: entry n is the number of
         // sources that produced n predictions. Its length is set by the
-        // constructor (max prediction + 1) and can only grow, in
+        // constructor (max_tree_prediction + 1) and can only grow, in
         // operator+=. think() records itself as ONE source when it finishes
         // (it can write this because it is a friend): it increments entry
         // prediction_count(), which is always inside the histogram because
-        // think() never produces more than max_prediction predictions.
+        // think() never produces more than max_tree_prediction predictions.
         // clear() sets every entry to 0.
         std::vector<std::uint32_t> histogram_;
     };
@@ -448,27 +483,30 @@ public:
     // ---------------------------------------------------------------------
 
     // Makes a thinker for `t` with the settings `settings`. The thinker
-    // keeps a REFERENCE to `t`, not a copy, so `t` must outlive the thinker
-    // and must not be modified while think() runs. thinker::tree is a friend
-    // of equinox::tree, so it may read the private members (nodes_, leafs_,
-    // goal_id_).
+    // copies NEITHER of them: it keeps a CONST REFERENCE to each. So both
+    // `t` and `settings` must outlive the thinker, and neither may be
+    // modified while think() runs. A change made to `settings` between two
+    // calls of think() IS seen by the next call.
     //
-    // `settings` is COPIED (or moved) into the thinker and cannot change
-    // afterwards. It is not checked. May throw, as copying or moving the
-    // filters may allocate.
+    // thinker::tree is a friend of equinox::tree, so it may read the private
+    // members (nodes_, leafs_, goal_id_).
+    //
+    // `settings` may be a boost::hyperparams, since that derives from
+    // hyperparams. Nothing is checked, and nothing is allocated.
+    //
     // Implement by initialising tree_ with `t` and hyperparams_ with
-    // `settings`.
-    tree(const equinox::tree& t, hyperparams settings);
+    // `settings`, in that order.
+    tree(const equinox::tree& t, const hyperparams& settings);
 
-    // DELETED: a temporary tree would be destroyed at the end of the
-    // statement and leave the reference dangling, so
-    // `thinker::tree t(equinox::tree(...), settings);` must not compile.
-    // Nothing to implement.
-    tree(const equinox::tree&&, hyperparams) = delete;
+    // DELETED: a temporary would be destroyed at the end of the statement
+    // and leave a reference dangling, so neither a temporary tree nor
+    // temporary settings may compile. Nothing to implement.
+    tree(const equinox::tree&&, const hyperparams&) = delete;
+    tree(const equinox::tree&, const hyperparams&&) = delete;
 
-    // Copying is fine (the copy refers to the same tree and has its own
-    // copy of the hyperparams). Assignment is removed by the compiler
-    // because of the reference and const members.
+    // Copying is fine (the copy refers to the same tree and the same
+    // settings). Assignment is removed by the compiler because of the
+    // references.
     tree(const tree&) = default;
 
     // ---------------------------------------------------------------------
@@ -511,9 +549,10 @@ private:
     // The tree this thinker predicts with.
     const equinox::tree& tree_;
 
-    // The settings given to the constructor. Const: they are fixed for the
-    // life of the thinker.
-    const hyperparams hyperparams_;
+    // The settings given to the constructor. NOT OWNED: a const reference,
+    // so this thinker can never change them, and their owner must keep them
+    // alive. Declared after tree_, so initialise in that order.
+    const hyperparams& hyperparams_;
 };
 
 } // namespace equinox::thinker
