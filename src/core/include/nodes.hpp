@@ -69,6 +69,9 @@
 //                            to BOTH context.derived_roles and
 //                            context.derived_concepts.
 //
+// A derived index may name an entry appended by an earlier step of the SAME
+// test.
+//
 // The CONCEPT result (never the role) is intersected with the operand of
 // the next set descriptor, and so on until the end of test field.
 //

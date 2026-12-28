@@ -18,6 +18,9 @@
 //     role with concept:    the selected facts are appended to
 //                           derived_roles and the matched constants to
 //                           derived_concepts.
+// Each intersection appends its OWN entry: role facts are never merged into
+// an earlier derived role, e.g. [ [(1,2), (2,5)], [(1,2)] ]. A descriptor
+// names an entry by its 16-bit index, counting from 0.
 // Contexts that followed the same path have the same number of entries, so
 // an index means the same thing in each of them.
 //
@@ -77,6 +80,10 @@ struct context {
     //     role with concept:    one derived role (the selected facts) and
     //                           one derived concept (matched constants).
     // A test with one operand therefore appends nothing.
+    //
+    // A derived index in a later operand may name an entry appended earlier
+    // by THIS SAME test, so append as each step is done and do not hold a
+    // reference into the derived vectors across an append.
     //
     // Returns true (the test passes) if the final result is not empty, and
     // keeps the appended entries. Returns false if it is empty, leaving the

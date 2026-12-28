@@ -61,6 +61,8 @@ public:
             // test, as passed to the test constructor (test.hpp). The
             // operands are concepts and roles, derived or not, intersected
             // in order, so complexity n means n - 1 intersections.
+            // No operand is repeated. At complexity 1 the operand is always
+            // a concept from the state; above 1 it may also be derived.
             //
             // The running result is always a set of constants. Each next
             // operand narrows it: a concept keeps the constants it also

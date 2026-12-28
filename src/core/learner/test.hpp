@@ -7,31 +7,90 @@
 // equinox::nodes::add_ takes.
 //
 // -------------------------------------------------------------------------
+// What a descriptor (one operand) names
+// -------------------------------------------------------------------------
+//
+// A descriptor is (set_type, value). What the value is depends on the type:
+//
+//   concept_, role_subject, role_object
+//       a BASE set of the state, named by its 32-bit PREDICATE (the map
+//       key). (role_subject, 30) is the role with predicate 30, matched on
+//       the first constant of its facts.
+//   derived_concept, derived_role_subject, derived_role_object
+//       a DERIVED set, named by its 16-bit INDEX in derived_concepts or
+//       derived_roles, counting from 0. (derived_role_subject, 0) is the
+//       first derived role. Only indexes 0 ... 65535 can be named.
+//
+// Each role step appends its OWN entry to derived_roles. Entries are never
+// merged or replaced:
+//
+//     derived_roles = [ [(1,2), (2,5)],  [(1,2)],  ... ]
+//                        index 0         index 1
+//
+// A later descriptor may name ANY existing entry, not only the newest, from
+// its subject or its object side (see step 7 below for which of them can
+// change the result).
+//
+// -------------------------------------------------------------------------
 // How a plausible test is generated
 // -------------------------------------------------------------------------
 //
 // A blind choice of operands mostly gives an empty intersection. So the
-// test is built AROUND ONE CONSTANT, the witness:
+// test is built AROUND ONE CONSTANT, the anchor, which is linked to the
+// goal by roles:
 //
 //   1. The witness w is drawn uniformly from the entries of context.goal.
-//   2. Only operands that contain w are candidates:
-//        concept P containing w                  -> (concept_, P)
-//        derived_concepts[i] containing w        -> (derived_concept, i)
-//        role R with a fact R(w, x)              -> (role_subject, R)
-//        role R with a fact R(x, w)              -> (role_object, R)
-//        derived_roles[i] with a fact (w, x)     -> (derived_role_subject, i)
-//        derived_roles[i] with a fact (x, w)     -> (derived_role_object, i)
+//   2. A constant c is LINKED to w if c == w, or a chain of role facts
+//      leads from w to c. Each step is one fact of any role in the state,
+//      followed in either direction. The chain may have any length.
+//      (Derived roles only copy state facts, so they add no links.)
+//   3. The anchor c is drawn from the constants linked to w.
+//   4. Only operands that contain c are candidates:
+//        concept P containing c                  -> (concept_, P)
+//        derived_concepts[i] containing c        -> (derived_concept, i)
+//        role R with a fact R(c, x)              -> (role_subject, R)
+//        role R with a fact R(x, c)              -> (role_object, R)
+//        derived_roles[i] with a fact (c, x)     -> (derived_role_subject, i)
+//        derived_roles[i] with a fact (x, c)     -> (derived_role_object, i)
 //      Derived indexes above 65535 cannot be encoded and are skipped.
-//   3. Every operand contains w, so every partial result contains w: the
-//      test PASSES on the seed context, by construction.
+//   5. Operands are applied in order to a RUNNING RESULT S, as in
+//      context::apply and equinox::state::intersect. S is the first
+//      concept. A later concept keeps the constants of S it holds. A
+//      role_subject (role_object) keeps the constants of S that are the
+//      subject (object) of one of its facts. ONLY those matched constants
+//      stay in S: the other end of a fact never enters it.
+//   6. Every step after the first appends S to derived_concepts, and a role
+//      step also appends the selected facts (WHOLE) to derived_roles. The
+//      seed context is NEVER MODIFIED, so the generator keeps what its own
+//      test would append in two local vectors. Their indexes always come
+//      AFTER the seed's derived data:
+//          new_concepts[k]  ->  seed.derived_concepts.size() + k
+//          new_roles[k]     ->  seed.derived_roles.size() + k
+//   7. A later descriptor may name new_roles[k] on the side OPPOSITE to the
+//      one that made it (made by *_subject: use derived_role_object, and
+//      the reverse), if that side of its facts contains c.
+//      The SAME side, and every derived concept appended by this test,
+//      still holds all of S, so naming it could never change the result.
+//      Those are never candidates.
 //
-// The FIRST operand is a concept_ or derived_concept, because every
-// intersection is concept with concept or role with concept. Operands only
-// refer to derived entries that exist BEFORE this test.
+// RULES
+//   * complexity 1: the single operand is a concept_ (from the state),
+//     never a derived_concept.
+//   * complexity 2 or more: the FIRST operand is a concept_ or a
+//     derived_concept; the others may be any candidate.
+//   * NO REPEATS: no two operands have the same (type, operand) pair.
+//     (concept_ 10) and (derived_concept 10) differ, as do
+//     (role_subject 30) and (role_object 30).
 //
-// Example. Concepts [10,1] [20,1] [20,2], roles [30,1,2], goal [1],
-// derived_concepts { {1,2} }. w = 1. Candidates: (concept_,10)
-// (concept_,20) (derived_concept,0) (role_subject,30).
+// Every operand contains c, so every partial result contains c: the test
+// PASSES on the seed context, by construction. The chain only chooses c; it
+// is NOT encoded in the test, so on other samples the test does not require
+// the matched constant to be linked to the goal.
+//
+// Example. Concepts [10,1] [20,2] [21,2], roles [30,1,2], goal [1], no
+// derived entries, complexity 3. w = 1, linked constants {1, 2}. Anchor 1
+// has only (concept_,10) and (role_subject,30): too few. Anchor 2 has
+// (concept_,20) (concept_,21) (role_object,30): a valid test.
 //
 // -------------------------------------------------------------------------
 // Encoding (see <nodes.hpp> sections 1 and 2)
@@ -69,40 +128,75 @@ struct test {
     //
     // Failure just leaves bytes empty and bits 0: nothing is logged and
     // nothing is thrown. It happens when complexity is 0, complexity * 35
-    // exceeds 0xffffffff, seed.goal is empty, no concept or derived concept
-    // contains w, or any exception is thrown.
+    // exceeds 0xffffffff, seed.goal is empty, no anchor linked to any goal
+    // constant reaches `complexity` operands, or any exception is thrown.
+    // Each anchor gets one random attempt, with no backtracking.
+    // LIMIT: so failure does not prove that no passing test of this
+    // complexity exists. An unlucky order of choices can miss one.
     //
-    // Implement in test.cpp (needs <algorithm>, <random>, <utility>,
-    // <vector>), all inside try / catch (...)
-    // with an empty catch body:
+    // Implement in test.cpp (needs <algorithm>, <random>, <set>, <utility>,
+    // <vector>), all inside try / catch (...) with an empty catch body:
     //
-    //   1. Make the checks above. Compare complexity * 35 in std::uint64_t.
+    //   1. Make the first three checks above. Compare complexity * 35 in
+    //      std::uint64_t.
     //   2. Keep one `thread_local std::mt19937 rng{std::random_device{}()};`
-    //      and draw indexes with std::uniform_int_distribution<std::size_t>
-    //      over [0, n - 1].
-    //   3. w = seed.goal[random index].
-    //   4. Build two local lists of {set_type, operand}: `first` holds the
-    //      concept_ and derived_concept candidates, `all` holds every
-    //      candidate (including those in `first`).
-    //      A constant list v contains w if
-    //      std::binary_search(v.begin(), v.end(), w).
-    //      A role_data index v (subject_index or object_index) contains w
-    //      if, with
-    //          auto it = std::lower_bound(v.begin(), v.end(),
-    //                        equinox::state::indexed_arg{w, 0});
-    //      it != v.end() && it->arg == w.
-    //      For the derived vectors visit i < min(size(), 65536).
-    //      Return as a failure if `first` is empty.
-    //   5. Choose one random entry of `first` and remove it from `all` too.
-    //      Then complexity - 1 times take a random entry of `all` and
-    //      remove it. If `all` runs out, draw the rest from the operands
-    //      already chosen (a repeat does not change the result).
-    //   6. Encode the chosen operands, in order, into a local byte_vector,
+    //      and use it for every std::shuffle and random index.
+    //   3. Copy seed.goal and shuffle it: these are the witnesses, tried in
+    //      order. Keep a std::set of visited constants across witnesses, and
+    //      skip a witness already in it.
+    //   4. For witness w, collect its linked constants by breadth first
+    //      search. Start with `linked = {w}`. For each c in linked (the
+    //      vector grows while you walk it by index), and each role in
+    //      seed.roles: find the entries with arg == c in subject_index and
+    //      in object_index, using std::lower_bound with
+    //      equinox::state::indexed_arg{c, 0} and reading on while
+    //      it->arg == c. The neighbour is args[it->index ^ 1]. Append it to
+    //      linked if it is new to the visited set.
+    //   5. Shuffle linked. For each c in it, build two lists of
+    //      {set_type, operand}: `first` and `all`.
+    //        all:   every candidate containing c (see the top of the file).
+    //               A constant list v contains c if
+    //               std::binary_search(v.begin(), v.end(), c). A role index
+    //               contains c if the lower_bound above finds an entry with
+    //               arg == c. For derived vectors visit
+    //               i < min(size(), 65536).
+    //        first: the concept_ and derived_concept entries of all; only
+    //               the concept_ entries if complexity == 1.
+    //      Each candidate is listed once, so drawing without replacement
+    //      gives no repeats. c is usable if `first` is not empty. Otherwise
+    //      try the next c, then the next witness. If none is left, fail.
+    //   6. Start an attempt with an EMPTY local
+    //          context::derived_concept_vector new_concepts;
+    //          context::derived_role_vector    new_roles;
+    //      Entry k of each has derived index seed's size + k. Never write
+    //      to seed.
+    //      Choose one random entry of `first`, remove it from `all`, and
+    //      set S to its constant list. Nothing is appended for it. Then,
+    //      until `complexity` operands are chosen:
+    //        a. If `all` is empty, abandon c and go on as in step 5.
+    //        b. Take one random entry out of `all`.
+    //        c. Apply it to S:
+    //             concept: equinox::state::intersect(S, list, next).
+    //             role:    equinox::state::intersect(role, S, by_subject,
+    //                      m). next = m.constants (the matched side only).
+    //           next still contains c.
+    //        d. For a role: let k = new_roles.size() and push_back m.facts.
+    //           If the OPPOSITE index of m.facts (object_index after a
+    //           *_subject step, subject_index after *_object) has an entry
+    //           with arg == c, and seed.derived_roles.size() + k <= 65535,
+    //           add {derived_role_object (or _subject), that index} to
+    //           `all`. Do not hold a reference into new_roles across a
+    //           push_back.
+    //        e. push_back next to new_concepts (concept and role steps
+    //           alike), so it mirrors what context::apply appends. It is
+    //           never added to `all`: it could not change the result.
+    //        f. S = next.
+    //   7. Encode the chosen operands, in order, into a local byte_vector,
     //      appending zero bytes as needed. For each field, for i in
     //      [0, width):
     //          if ((value >> i) & 1) out[p / 8] |= 1u << (p % 8);
     //      where p = the field's start + i.
-    //   7. Only now move it into `bytes` and set `bits`.
+    //   8. Only now move it into `bytes` and set `bits`.
     test(std::uint32_t complexity, const context& seed);
 
     // Strict weak ordering, so tests can be sorted or kept in a std::set to
