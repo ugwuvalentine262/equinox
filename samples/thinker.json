@@ -1,0 +1,28 @@
+{
+  "nats": {
+    "address": "127.0.0.1",
+    "port": 4222
+  },
+  "subjects": {
+    "subscriptions": {
+      "state": "equinox.state",
+      "model": "equinox.model",
+      "shutdown": "equinox.shutdown"
+    },
+    "publications": {
+      "predictions": "equinox.predictions"
+    }
+  },
+  "retry": {
+    "delay_ms": 1000,
+    "attempts": 5
+  },
+  "limits": {
+    "max_model_bytes": "default",
+    "max_state_bytes": "default",
+    "model_pending_bytes": "default",
+    "state_pending_bytes": "default"
+  },
+  "model": null,
+  "log": null
+}

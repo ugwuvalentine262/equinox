@@ -1,0 +1,26 @@
+{
+  "mode": "online",
+  "nats": {
+    "address": "127.0.0.1",
+    "port": 4222
+  },
+  "subjects": {
+    "subscriptions": {
+      "trainset": "equinox.trainset",
+      "shutdown": "equinox.shutdown"
+    },
+    "publications": {
+      "model": "equinox.model"
+    }
+  },
+  "retry": {
+    "delay_ms": 1000,
+    "attempts": 5
+  },
+  "limits": {
+    "max_trainset_bytes": "default",
+    "max_model_bytes": "default",
+    "trainset_pending_bytes": 16777216
+  },
+  "log": null
+}

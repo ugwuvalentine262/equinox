@@ -1,0 +1,21 @@
+{
+  "mode": "offline",
+  "trainset": "samples/dataset.json",
+  "testset": ["samples/dataset.json"],
+  "model": "model.bin",
+  "hyperparameters": {
+    "learning_rate": "default",
+    "min_accuracy": "default",
+    "min_precision": "default",
+    "min_samples_split": "default",
+    "min_samples_leaf": "default",
+    "max_population": "default",
+    "min_correct": "default",
+    "max_retries": "default",
+    "max_similarity": "default",
+    "test_budgets": "default",
+    "goal_concepts": [0, 1]
+  },
+  "log": null,
+  "report": "learner-report.json"
+}

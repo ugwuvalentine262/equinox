@@ -1,0 +1,29 @@
+{
+    "goal": { "id": 3, "arity": 1 },
+    "samples": [
+        {
+            "state": {
+                "concepts": [[10, 1], [20, 1]],
+                "roles": []
+            },
+            "goal": [1],
+            "certainty": 1.0
+        },
+        {
+            "state": {
+                "concepts": [[10, 2], [20, 2]],
+                "roles": []
+            },
+            "goal": [2],
+            "certainty": 0.9
+        },
+        {
+            "state": {
+                "concepts": [[10, 3], [20, 1]],
+                "roles": []
+            },
+            "goal": [3],
+            "certainty": 0.8
+        }
+    ]
+}
