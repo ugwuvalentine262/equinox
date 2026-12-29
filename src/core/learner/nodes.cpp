@@ -139,16 +139,29 @@ void require_node_range(std::uint64_t position, std::uint64_t size_bits) {
     }
 }
 
-// Computes the objective score used for a branch. An assignment is useful for
-// split scoring only if it bound every goal position and has at least one
-// common sample. Otherwise its branch score is zero, though the objective
-// result is still retained for the child/terminal callback.
-double branch_score(const objective::result& matching,
-                    std::size_t goal_arity) noexcept {
-    if (matching.k != goal_arity || matching.common_elements.empty()) {
+// Computes the objective score used for a branch. The branch solver is asked
+// to match as many rows/goal columns as it can, up to the goal arity. A
+// positive partial matching can therefore have a positive score and is useful
+// while the learner is still growing a path toward a full terminal binding.
+// No assignment, or an empty common sample set, scores zero.
+double branch_score(const objective::result& matching) noexcept {
+    if (matching.k == 0 || matching.common_elements.empty()) {
         return 0.0;
     }
     return objective::result::weighted_sum(matching.common_elements);
+}
+
+// Solves the branch matrix with the largest matching size its dimensions can
+// support. When there are fewer derived-concept rows than goal columns, this
+// returns a partial matching using every available row. When there are at
+// least as many rows as columns, it requires every goal position to be bound.
+objective::result solve_branch(const objective::matrix& cells,
+                               std::size_t goal_arity) {
+    const std::size_t k = std::min(cells.size(), goal_arity);
+    if (k == 0) {
+        return {};
+    }
+    return objective::solve(cells, k);
 }
 
 // Scores one candidate after partitioning the current node's samples.
@@ -185,11 +198,11 @@ bool evaluate_candidate(split_candidate& candidate,
         data, sample_weights, candidate.right_samples, contexts);
 
     const std::size_t goal_arity = data.goal_arity();
-    candidate.left_matching = objective::solve(left_cells, goal_arity);
-    candidate.right_matching = objective::solve(right_cells, goal_arity);
+    candidate.left_matching = solve_branch(left_cells, goal_arity);
+    candidate.right_matching = solve_branch(right_cells, goal_arity);
 
-    candidate.left_score = branch_score(candidate.left_matching, goal_arity);
-    candidate.right_score = branch_score(candidate.right_matching, goal_arity);
+    candidate.left_score = branch_score(candidate.left_matching);
+    candidate.right_score = branch_score(candidate.right_matching);
     candidate.combined_score = candidate.left_score + candidate.right_score;
 
     // `applied` retracts the test here. The copied objective results remain
@@ -301,11 +314,20 @@ equinox::nodes nodes::learn(report& _report) {
             }
         }
 
-        // A split must strictly improve on the score carried by this branch.
-        // If no feasible candidate exists, or the best one only ties, the
-        // node is terminal and its inherited matching is passed to the leaf
-        // callback unchanged.
-        if (!best || !(best->combined_score > inherited_score)) {
+        // A partial inherited matching cannot make a valid terminal leaf.
+        // While this node still has fewer bindings than goal positions, any
+        // positive-scoring split is enough to keep growing the path. Once the
+        // inherited matching is complete, a split must strictly improve its
+        // score. A full matching with an empty common set has score zero and
+        // follows the ordinary strict-improvement rule.
+        const bool inherited_is_partial =
+            inherited_matching.k < data_.goal_arity();
+        const bool improves_score = best &&
+            best->combined_score > inherited_score;
+        const bool extends_partial_binding = best && inherited_is_partial &&
+            best->combined_score > 0.0;
+
+        if (!best || (!improves_score && !extends_partial_binding)) {
             const std::optional<std::uint32_t> leaf_index = on_leaf_(
                 samples, contexts, inherited_matching, inherited_score);
 

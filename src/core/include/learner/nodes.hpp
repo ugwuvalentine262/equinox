@@ -185,19 +185,27 @@ public:
     //      make_objective_matrix(data_, weights_, branch_samples, contexts).
     //      That shared helper's full row/column/record contract is in the
     //      private objective_utils.hpp. Use
-    //      objective::solve(matrix, data_.goal_arity()) for each branch.
-    //      Its score is the weighted sum of the common sample set when a full
-    //      assignment exists and that set is non-empty; otherwise the branch
-    //      score is 0. Keep each branch's complete objective::result along
-    //      with its score. The candidate score is left score + right score.
+    //      k = min(matrix row count, data_.goal_arity()), then call
+    //      objective::solve(matrix, k) for each branch. This maximizes the
+    //      number of distinct goal positions bound by available rows, so a
+    //      branch may carry a positive-scoring partial matching. Its score is
+    //      the weighted sum of the non-empty common sample set; no matching
+    //      or an empty common set scores 0. Keep each branch's complete
+    //      objective::result along with its score. The candidate score is
+    //      left score + right score.
     //      Reject the candidate if either branch is empty or has fewer than
     //      min_samples_leaf samples. Retract the candidate on every context
     //      where apply() passed, including when evaluation fails by exception.
     //   4. Keep the candidate with the greatest combined branch score; when
-    //      scores tie, keep the first candidate in budget/attempt order. If
-    //      none is feasible, or the best combined branch score is NOT
-    //      STRICTLY GREATER than this node's inherited `score`, stop here
-    //      and make a terminal node. Ties do not split.
+    //      scores tie, keep the first candidate in budget/attempt order.
+    //      If this node's inherited matching is partial (fewer than goal
+    //      arity bindings), continue with the best candidate iff its combined
+    //      score is greater than 0. A partial binding cannot form a valid
+    //      terminal leaf, so it may keep growing even without improving its
+    //      current partial score. If the inherited matching is complete,
+    //      continue only when the best combined score is STRICTLY GREATER
+    //      than this node's inherited score. Otherwise, or if no candidate is
+    //      feasible, stop and make a terminal node. Ties do not split.
     //   5. For an accepted candidate, apply it to the node's sample
     //      contexts. The left child starts at position + bits + 68. Recurse
     //      left with the left branch's samples, contexts, objective result,
