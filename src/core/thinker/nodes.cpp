@@ -289,7 +289,6 @@ nodes::result nodes::think(const equinox::state& input_state) const {
             }
 
             answer.derived_concepts = std::move(working.derived_concepts);
-            answer.derived_roles = std::move(working.derived_roles);
             return answer;
         }
 

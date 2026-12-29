@@ -40,11 +40,9 @@ public:
         // well_formed and valid_leaf are true.
         std::uint32_t leaf_index = 0;
 
-        // Derived values accumulated by passing tests, in the exact order
-        // they were created. A leaf binding indexes derived_concepts. These
-        // types match the private inference context's owned vectors.
+        // Derived concept values accumulated by passing tests, in the exact
+        // order they were created. A leaf binding indexes this vector.
         std::vector<equinox::state::arg_vector> derived_concepts;
-        std::vector<equinox::state::role_data> derived_roles;
     };
 
     // Binds the helper to a packed node stream. The model is not copied and
@@ -63,7 +61,7 @@ public:
     // a non-empty result or right for an empty result. Passing tests commit
     // their derived values to the context; failing tests leave it unchanged.
     //
-    // The returned result owns copies of the derived vectors. A malformed
+    // The returned result owns a copy of the derived concept vector. A malformed
     // node encoding returns well_formed=false. A well-formed invalid leaf
     // returns well_formed=true and valid_leaf=false. No leaf record is read
     // here; the leaf thinker resolves leaf_index.
