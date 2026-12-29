@@ -92,27 +92,12 @@ public:
     // leafs. Both are taken BY VALUE, so the caller may copy or move
     // them in. Every 32-bit value is a legal goal id.
     //
-    // This constructor is the ONE place where a tree is validated
-    // semantically. If the tree is still empty after the call, validation
-    // failed.
-    //
-    // Implement in tree.cpp as follows:
-    //   1. Inside a try block, check node_data and leaf_list BEFORE touching
-    //      any member. Throw validation_error, with a message naming the
-    //      broken rule, when:
-    //        a. node_data is empty;
-    //        b. leaf_list is empty.
-    //      No rules about the contents of the stream or the leafs are
-    //      defined yet. Add them here.
-    //   2. If every rule passes, set goal_id_ to goal_id and move node_data
-    //      into nodes_ and leaf_list into leafs_.
-    //   3. Catch everything. Write the reason to std::clog (what() for a
-    //      std::exception, a fixed message otherwise) and leave nodes_ and
-    //      leafs_ empty and goal_id_ 0. Do not rethrow.
-    //
-    // The caller detects failure with `if (!t)`.
-    // Needs <iostream> in tree.cpp for std::clog, and <utility> for
-    // std::move.
+    // This constructor validates the complete tree structure, including the
+    // packed node graph, test descriptor encodings, path-local derived-index
+    // references, and valid leaf indexes/bindings. It throws validation_error
+    // with a message naming the broken rule when validation fails. A valid
+    // tree may have goal id zero; its node and leaf records must both be
+    // nonempty.
     tree(std::uint32_t goal_id, nodes node_data, leafs leaf_list);
 
     // The id of the goal this tree predicts (0 for an empty tree).
@@ -187,6 +172,13 @@ public:
     bool read(std::istream& in, bool& magic_read);
 
 private:
+    // Checks all structural invariants shared by construction and loading.
+    // Throws validation_error with a specific explanation at the first
+    // violation. The object already owns the candidate components when this
+    // member is called; constructor failure destroys them, while read() calls
+    // it only on a temporary tree before committing that temporary.
+    void validate_() const;
+
     friend class thinker::tree;
     friend class learner::tree;
 

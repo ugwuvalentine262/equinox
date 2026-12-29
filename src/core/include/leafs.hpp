@@ -95,6 +95,7 @@ public:
     bool read(std::istream& in);
 
 private:
+    friend class tree;
     friend class thinker::leafs;
     friend class learner::leafs;
 
