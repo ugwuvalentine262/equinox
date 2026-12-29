@@ -201,6 +201,8 @@ public:
         //       It does NOT limit how many predictions the result can hold.
         //       With 0 the histogram has its single entry 0; merging a
         //       result with a longer histogram extends it (see operator+=).
+        //       SIZE_MAX cannot be incremented to form the required length;
+        //       the constructor throws std::length_error for that value.
         //
         //   max_export_prediction      (default 0)
         //       The most predictions to_json() WRITES. It is STORED (in
@@ -218,7 +220,8 @@ public:
         // no setter. `explicit` so that an integer or a braced list of
         // integers is never silently turned into a result.
         //
-        // May throw std::bad_alloc (the histogram is allocated).
+        // May throw std::bad_alloc (the histogram is allocated), or
+        // std::length_error when max_tree_prediction is SIZE_MAX.
         explicit result(std::uint32_t goal_id,
                         std::size_t max_tree_prediction = 0,
                         std::size_t max_export_prediction = 0);
@@ -397,7 +400,7 @@ public:
         //   * thinker::tree, the enclosing class, fills the result
         //     directly (see think()) and so adds predictions without going
         //     through another result.
-        //   * thinker::leaf, the inference side of a leaf
+        //   * thinker::leafs, the inference side of a leaf
         //     (<thinker/leafs.hpp>).
         friend class thinker::tree;
         friend class thinker::leafs;
