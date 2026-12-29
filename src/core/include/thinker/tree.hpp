@@ -58,9 +58,8 @@ public:
     // think() predicts.
     //
     // It inherits the leaf prediction settings and their defaults. This
-    // struct adds only goal_id and its default. The protected default
-    // constructor means callers construct a public derived settings type,
-    // such as thinker::boost::hyperparams.
+    // struct adds only goal_id and its default. It can be default-constructed
+    // directly or used as the base of thinker::boost::hyperparams.
     //
     // NONE of the members is const. They can be changed after construction,
     // and whole objects can be copy- and move-assigned.
@@ -88,8 +87,6 @@ public:
         // The id of the goal being predicted.
         std::uint32_t goal_id = defaults::goal_id;
 
-    protected:
-        hyperparams() = default;
     };
 
     // ---------------------------------------------------------------------

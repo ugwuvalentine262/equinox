@@ -158,12 +158,6 @@ public:
     //   max_total_prediction: the max_export_prediction of the result, i.e.
     //                         the most predictions to_json() writes.
     struct hyperparams : equinox::thinker::tree::hyperparams {
-        // The tree hyperparams base has a protected default constructor.
-        // Re-expose default construction publicly so callers can create
-        // thinker::boost::hyperparams directly; inherited leaf settings and
-        // this type's own members then take their declared defaults.
-        hyperparams() = default;
-
         // The inherited defaults (max_tree_prediction and goal_id) plus the
         // default of the setting added here. The inherited numbers are
         // written only in thinker::tree::hyperparams::defaults and must not
