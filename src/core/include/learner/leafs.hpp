@@ -2,9 +2,10 @@
 // learner/leafs.hpp
 // =========================================================================
 //
-// The training side of the leafs (<leafs.hpp>). learner::leafs learns the
-// leafs of a tree and returns them as an equinox::leafs. It does NOT keep
-// the model: its members are only references to its inputs.
+// The training side of the leafs (<leafs.hpp>). learner::leafs evaluates one
+// terminal branch at a time and appends each valid learned leaf to a model
+// owned by learner::tree. It does NOT keep the model: the caller supplies the
+// destination to add_leaf().
 //
 // Names: inside namespace equinox::learner, `leafs` means the class
 // declared HERE; the model must be written equinox::leafs.
@@ -17,9 +18,11 @@
 
 #include <cstddef>    // std::size_t
 #include <cstdint>    // std::uint32_t
+#include <optional>   // std::optional
 #include <vector>     // std::vector
 
 #include <leafs.hpp>  // equinox::leafs, equinox::goal_concept_vector
+#include <learner/objective.hpp> // objective::result from split evaluation
 
 // Forward declaration: only references to a dataset are used here.
 // leafs.cpp must include <dataset.hpp> to read it.
@@ -27,9 +30,16 @@ namespace equinox { class dataset; }
 
 namespace equinox::learner {
 
+struct context;
+
 // Indexes of samples in the dataset (i as in dataset[i], from 0). The
 // caller guarantees that every index fits 32 bits.
 using sample_indexes = std::vector<std::uint32_t>;
+
+// Per-sample training weights. Entry i is the weight of dataset sample i.
+// The tree learner supplies one value per sample; weights are non-negative
+// and sum to 1.0. These are the scores stored in objective matrix records.
+using weights = std::vector<double>;
 
 class leafs {
 public:
@@ -52,9 +62,10 @@ public:
         hyperparams() = default;
     };
 
-    // How the leafs classify the dataset. Plain data, all zero and empty by
-    // default. learn() sets leaf_count only; learner::tree fills the rest,
-    // since classifying needs the whole tree.
+    // Leaf-training counters. Plain data, all zero and empty by default.
+    // add_leaf() increments leaf_count only when it appends a valid leaf;
+    // learner::tree fills the classification metrics after the whole tree
+    // has been assembled.
     struct report {
         // Number of leafs of the tree.
         std::size_t leaf_count = 0;
@@ -74,41 +85,68 @@ public:
     };
 
     // Binds the learner to its inputs. Nothing is copied, read or checked,
-    // so both arguments must outlive this object.
+    // so all three arguments must outlive this object.
     //
-    // Implement: initialize data_ with data and hyperparams_ with params,
-    // in that order. Empty body.
-    leafs(const equinox::dataset& data, const hyperparams& params);
+    // Implement: initialize data_ with data, weights_ with sample_weights,
+    // and hyperparams_ with params, in that order. Empty body.
+    leafs(const equinox::dataset& data,
+          const weights& sample_weights,
+          const hyperparams& params);
 
     // Deleted so that a temporary cannot leave a dangling reference.
-    leafs(const equinox::dataset&&, const hyperparams&) = delete;
-    leafs(const equinox::dataset&, const hyperparams&&) = delete;
+    leafs(const equinox::dataset&&, const weights&, const hyperparams&) = delete;
+    leafs(const equinox::dataset&, const weights&&, const hyperparams&) = delete;
+    leafs(const equinox::dataset&, const weights&, const hyperparams&&) = delete;
 
-    // Learns the leafs and returns them. The caller owns the result.
+    // Consumes the objective result already computed for one terminal branch
+    // and, if it has a valid complete binding, appends that leaf to
+    // `destination`. It does not build a matrix or call objective::solve.
     //
-    // THE LEARNING ALGORITHM IS NOT SPECIFIED YET: how scores and bindings
-    // are computed. For now the implementation is just
+    // `samples` contains the dataset indexes that reached this node.
+    // `contexts[i]` is the path context for dataset sample i. Contexts for the
+    // branch samples have aligned derived_concepts indexes: row i in the
+    // objective matrix means derived_concepts[i] in every such context.
+    // `destination` was constructed with hyperparams_.goal_concepts and is
+    // owned by learner::tree, not by this helper.
     //
-    //     _report = report{};
-    //     return equinox::leafs{hyperparams_.goal_concepts};
+    // `matching` is the result solved for this branch by its parent while
+    // evaluating a split. Its selected_cells are matrix row/column
+    // coordinates. Convert them to bindings by setting bindings[column] to
+    // the selected row. A binding is valid only when matching.k equals the
+    // full data_.goal_arity() AND matching.common_elements is non-empty. A
+    // partial selection or empty common set is invalid: return nullopt and do
+    // not append anything. Otherwise append one leaf and return its zero-based
+    // index in `destination`.
     //
-    // which is a model with the right goal concepts and no leafs.
+    // `score` is the exact branch objective score computed with `matching`.
+    // It is passed for context and consistency; it is NOT automatically the
+    // model leaf's prediction score. The latter has a separate, still-open
+    // formula below.
     //
-    // What a later implementation must respect:
-    //   * Build into a LOCAL variable,
-    //     `equinox::leafs result{hyperparams_.goal_concepts};`, and return
-    //     it by value. Do not store it in this class.
-    //   * This class is a friend of equinox::leafs, so it may call the
-    //     private result.add_(bindings, score), once per leaf. The first
-    //     call is leaf 0, the next leaf 1, and so on.
-    //   * add_ checks NOTHING. bindings must have exactly arity entries,
-    //     entry j being the index into context.derived_concepts bound to
-    //     goal tuple index j, and score must be in (0, 1] (not NaN).
-    equinox::leafs learn(report& _report);
+    // IMPORTANT: the formula/utility that converts a valid binding and its
+    // common samples into the model's stored leaf score has NOT BEEN DEFINED.
+    // equinox::leafs::add_ requires a score in (0, 1]. Do not invent or
+    // duplicate a formula here; that score rule must be specified before this
+    // method can be implemented. Until then, binding validity is defined by
+    // objective.hpp and objective_utils.hpp, but score production remains
+    // open.
+    //
+    // `_report.leaf_count` counts only leaves successfully appended. The
+    // caller resets the report once before starting tree construction.
+    std::optional<std::uint32_t> add_leaf(
+        equinox::leafs& destination,
+        const sample_indexes& samples,
+        const std::vector<context>& contexts,
+        const objective::result& matching,
+        double score,
+        report& _report) const;
 
 private:
     // The training samples. Not owned.
     const equinox::dataset& data_;
+
+    // The training weights. Not owned; one per sample in data_.
+    const weights& weights_;
 
     // The settings. Not owned.
     const hyperparams& hyperparams_;

@@ -20,7 +20,9 @@
 
 #include <cstddef>      // std::size_t
 #include <functional>   // std::function
+#include <optional>     // std::optional
 
+#include <learner/objective.hpp> // objective::result from parent split scoring
 #include <nodes.hpp>    // equinox::nodes
 
 #include "leafs.hpp"    // learner::sample_indexes (this folder)
@@ -33,10 +35,6 @@ namespace equinox::learner {
 
 // Defined in context.hpp, beside the learner .cpp files.
 struct context;
-
-// The sample weights: entry i is the weight of sample i of the dataset.
-// The caller guarantees that they sum to 1. This is NOT checked.
-using weights = std::vector<double>;
 
 class nodes {
 public:
@@ -99,10 +97,11 @@ public:
         // Controls the generation of the tests used for splitting: each
         // entry asks for `attempts` tests of the given `complexity`, e.g.
         //     {{1, 3}, {2, 5}}
-        // is 3 tests of complexity 1 and 5 tests of complexity 2.
-        // MUST CONTAIN AT LEAST ONE ENTRY. How the tests are generated, the
-        // order in which entries are used and the meaning of two entries
-        // with the same complexity are NOT SPECIFIED YET.
+        // is 3 attempts at complexity 1 followed by 5 attempts at complexity
+        // 2 at each eligible node. Entries are used in vector order. Repeated
+        // complexities are separate groups of attempts, not merged. Each
+        // attempt uses a fresh random test generated from a randomly selected
+        // sample in the current node. MUST CONTAIN AT LEAST ONE ENTRY.
         test_budget_list test_budgets = {
             {defaults::test_complexity, defaults::test_attempts}};
 
@@ -122,14 +121,24 @@ public:
         std::size_t test_count = 0;
     };
 
-    // Called once for every VALID leaf node, when it is not split further.
+    // Called once for every terminal node, when it is not split further.
     //     samples   the samples that reached the node.
     //     contexts  one per dataset sample, indexed by sample index. Only
     //               the entries named in `samples` describe this node.
-    // Returns the index of the leaf just added, which is stored in the node.
-    // Do not keep references to the arguments after returning.
-    using leaf_callback = std::function<std::uint32_t(
-        const sample_indexes& samples, const std::vector<context>& contexts)>;
+    //     matching  objective result computed for this branch when its
+    //               parent split was evaluated (empty/no solution at root).
+    //     score     this branch's score from that same parent split; root is 0.
+    // Returns the index of the valid leaf just added, or nullopt when the
+    // inherited matching is incomplete or its common sample set is empty.
+    // The callback must use the supplied matching and must NOT solve the
+    // objective again. The node learner writes a valid leaf node only for an
+    // index; nullopt writes an invalid leaf node and adds no leaf record. Do
+    // not keep references to arguments after returning.
+    using leaf_callback = std::function<std::optional<std::uint32_t>(
+        const sample_indexes& samples,
+        const std::vector<context>& contexts,
+        const objective::result& matching,
+        double score)>;
 
     // Binds the learner to its training inputs. Nothing is copied or
     // checked, so all three arguments must outlive this object.
@@ -154,31 +163,58 @@ public:
     // Learns the nodes and returns them. The caller owns the result.
     // _report is reset first, then filled.
     //
-    // RECURSIVE GREEDY SPLITTING, depth first. Locals: the result, and
-    //     std::vector<context> contexts;   // contexts[i] is for data_[i]
-    // built from every sample. The root gets all sample indexes.
-    //
-    // At a node holding `samples`, starting at bit `position`:
-    //   1. Stop splitting if samples.size() < min_samples_split, or for any
-    //      other reason.
-    //   2. For each entry of test_budgets, `attempts` times: pick a random
-    //      sample s of `samples` and generate
-    //          test candidate(complexity, contexts[s]);
-    //      Skip it if candidate.bits == 0. To evaluate it, call apply() on
-    //      each context of `samples` (true = left, false = right), then
-    //      retract() on those that returned true. A candidate giving a
-    //      child fewer than min_samples_leaf samples is not allowed.
-    //   3. Keep the best allowed candidate. THE SPLIT CRITERION IS NOT
-    //      SPECIFIED YET. If there is no allowed candidate, stop splitting.
-    //   4. Split: apply() the best test to each context of `samples`. The
-    //      left child starts at position + bits + 68. Recurse left, then
-    //      retract() on the left samples. Recurse right from where the left
-    //      subtree ends. Then write this node with both child positions.
-    //   5. Stop: if the leaf is VALID, write
-    //          add_(position, nullptr, 0, 0, 0, true, true,
-    //               on_leaf_(samples, contexts));
-    //      else write it with is_valid false and leaf_index 0, WITHOUT
-    //      calling on_leaf_. WHAT MAKES A LEAF INVALID IS NOT SPECIFIED YET.
+    // RECURSIVE GREEDY SPLITTING, depth first. Build one context for every
+    // dataset sample. Locals include the encoded node result and root sample
+    // indexes 0..data_.size()-1. For every node holding
+    // `samples`, starting at bit `position`, and carrying `matching` and
+    // `score` from the parent split:
+    //   1. Do not solve the current node again. `matching` is the objective
+    //      result already computed for this branch while evaluating the
+    //      split that produced it, and `score` is that branch's score. The
+    //      root has no producing split, so it starts with an empty result
+    //      and score 0.
+    //   2. A node is not eligible to split when samples.size() is less than
+    //      min_samples_split. Otherwise, for each entry of test_budgets and
+    //      each of its attempts, pick a random sample s from `samples` and
+    //      generate test candidate(complexity, contexts[s]). Skip an empty
+    //      candidate (candidate.bits == 0). Increment test_count once for
+    //      each non-empty generated candidate that is evaluated.
+    //   3. Evaluate a candidate by applying it to each sample context in the
+    //      node. A passing test routes left; an empty result routes right.
+    //      Build one objective matrix per branch with
+    //      make_objective_matrix(data_, weights_, branch_samples, contexts).
+    //      That shared helper's full row/column/record contract is in the
+    //      private objective_utils.hpp. Use
+    //      objective::solve(matrix, data_.goal_arity()) for each branch.
+    //      Its score is the weighted sum of the common sample set when a full
+    //      assignment exists and that set is non-empty; otherwise the branch
+    //      score is 0. Keep each branch's complete objective::result along
+    //      with its score. The candidate score is left score + right score.
+    //      Reject the candidate if either branch is empty or has fewer than
+    //      min_samples_leaf samples. Retract the candidate on every context
+    //      where apply() passed, including when evaluation fails by exception.
+    //   4. Keep the candidate with the greatest combined branch score; when
+    //      scores tie, keep the first candidate in budget/attempt order. If
+    //      none is feasible, or the best combined branch score is NOT
+    //      STRICTLY GREATER than this node's inherited `score`, stop here
+    //      and make a terminal node. Ties do not split.
+    //   5. For an accepted candidate, apply it to the node's sample
+    //      contexts. The left child starts at position + bits + 68. Recurse
+    //      left with the left branch's samples, contexts, objective result,
+    //      and score; retract the test on the left samples after that
+    //      recursion. Recurse right with the right branch's samples,
+    //      objective result, and score; right contexts remain unchanged by
+    //      this test. Start the right subtree at the end bit returned by the
+    //      left subtree. Finally write this internal node with both child
+    //      positions. The recursive helper returns the first free bit
+    //      after its complete subtree, so siblings and ancestors never
+    //      overlap. Write the parent after both child positions are known.
+    //   6. For a terminal node, always call
+    //      on_leaf_(samples, contexts, matching, score). The callback uses
+    //      this already-solved branch result; it never rebuilds the matrix
+    //      or calls objective::solve. If it returns an index, write a valid
+    //      leaf node with that index. If it returns nullopt, write an invalid
+    //      leaf node with index 0.
     //
     // What the implementation must respect:
     //   * Build into a LOCAL variable, `equinox::nodes result;`, and return
@@ -189,10 +225,8 @@ public:
     //   * Positions are BIT positions. The root is at position 0. Nodes
     //     must not overlap.
     //   * A leaf node has no test: pass nullptr as test and 0 as test_bits.
-    //   * A VALID leaf takes 34 bits (leaf bit, valid bit, leaf index).
-    //     A leaf with no valid bindings in training is INVALID: pass
-    //     is_valid false. It takes 2 bits and has no leaf index, so add
-    //     nothing to the leafs for it.
+    //   * A valid leaf takes 34 bits (leaf bit, valid bit, leaf index). An
+    //     invalid leaf takes 2 bits and has no leaf index or leaf record.
     //   * Field widths are in equinox::nodes::field_width. Use them in
     //     nodes.cpp instead of repeating the numbers.
     //   * A non-leaf node takes test_bits + 68 bits. It needs at least one

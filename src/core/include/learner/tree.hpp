@@ -8,16 +8,17 @@
 // The whole algorithm is a custom BOOSTING algorithm. This class is the
 // learner for a SINGLE tree of it.
 //
-// So far it only holds its training inputs:
+// It holds its training inputs:
 //   * the dataset to learn from,
 //   * a vector of weights, and
 //   * the hyperparameters.
 // The dataset and the weights are held by CONSTANT REFERENCE: they are not
 // copied and the learner never modifies them. The hyperparameters are held the
-// same way. The training algorithm is not specified yet.
+// same way. The node, branch-scoring, and terminal-leaf contracts are
+// specified below and in nodes.hpp, leafs.hpp, and objective.hpp.
 //
-// Everything that tree.cpp needs for the members declared here is written
-// in the comments below.
+// The implementation contracts are in the comments below, nodes.hpp,
+// leafs.hpp, objective.hpp and the private objective_utils.hpp.
 // =========================================================================
 
 #ifndef EQUINOX_LEARNER_TREE_HPP
@@ -94,7 +95,7 @@ public:
     //
     // Nothing is copied, read or validated (not the sizes, not the
     // hyperparameters, and not that the weights sum to 1, see `weights` in
-    // nodes.hpp).
+    // leafs.hpp).
     //
     // LIFETIME: all three arguments must outlive the learner, and must not
     // be modified while the learner is using them.
@@ -127,43 +128,46 @@ public:
     // `_report`.
     //
     // Implement in tree.cpp as follows:
-    //   1. Reset the report first, so nothing from an earlier use survives:
-    //          _report = report{};
-    //   2. If the dataset is empty (`!dataset_`), return equinox::tree{}.
-    //   3. Build the node list and the leaf list:
-    //        a. Make a leafs learner (dataset_, hyperparams_).
-    //        b. Make a nodes learner (dataset_, weights_, hyperparams_,
-    //           on_leaf), where on_leaf hands a leaf to the leafs learner
-    //           and returns its index. HOW THE LEAFS LEARNER RECEIVES A
-    //           LEAF IS NOT SPECIFIED YET.
-    //        c. node_list = nodes_learner.learn(_report);
-    //           leaf_list = leafs_learner.learn(_report);
-    //           (_report converts to both base reports.)
-    //   4. Construct the model, with the dataset's goal id:
-    //          equinox::tree model(dataset_.goal_id(),
-    //                              std::move(node_list),
-    //                              std::move(leaf_list));
-    //      The constructor does the semantic validation. If `!model`, return
-    //      it (empty) and leave `_report` all zeros.
-    //   5. Fill the rest of the report (node_count, test_count and
-    //      leaf_count were set in step 3):
-    //        b. Make a thinker::tree for `model` and, for every sample i in
-    //           dataset order, call think(dataset_[i].state).
-    //        c. If the result's prediction_count() is not 0, increment
-    //           classified_count.
-    //        d. If result.is_top({dataset_[i].goal}) is true, append i to
-    //           correct_samples
-    //           (static_cast<std::uint32_t>(i)).
-    //        e. correct_count = correct_samples.size().
-    //        f. If classified_count is not 0, set precision to the sum of
-    //           dataset_[i].certainty over the correct samples, divided by
-    //           the sum over the classified samples. Add up both sums
-    //           (as doubles) while visiting the samples in step b.
-    //           Otherwise leave it 0.
-    //   6. Return the model.
+    //   1. Reset `_report`. If dataset_ is empty, or the number of
+    //      hyperparams_.goal_concepts differs from dataset_.goal_arity(),
+    //      return an empty model. The latter is a caller/configuration
+    //      mismatch that must be caught before a binding can be appended.
+    //   2. Construct a local equinox::leafs destination using
+    //      hyperparams_.goal_concepts. Construct a learner::leafs helper
+    //      bound to dataset_, weights_ and hyperparams_.
+    //   3. Construct learner::nodes with dataset_, weights_, hyperparams_,
+    //      and a callback capturing the destination, leaf helper and report.
+    //      The callback calls leaf_helper.add_leaf(destination, samples,
+    //      contexts, matching, score, leaf_report), passing through the
+    //      objective result and score that the recursive node learner
+    //      inherited from its parent split. It returns that optional index to
+    //      the node learner. The node learner writes a valid or invalid
+    //      terminal node based on whether the callback returned an index.
+    //   4. Call nodes_learner.learn(_report) to produce the node stream and
+    //      populate node_count, test_count, and leaf_count. The leaf helper
+    //      appends valid leaf records in the same order that terminal nodes
+    //      are visited, so every returned index names its matching record.
+    //   5. Move the node stream and leaf destination into
+    //          equinox::tree model(dataset_.goal_id(), nodes, leaf_destination).
+    //      If the model constructor rejects it, return the empty model and
+    //      reset `_report` to report{}.
+    //   6. Fill the classification fields in the leaf report using the
+    //      completed model and each dataset sample in ascending index order:
+    //        a. Construct thinker::tree with the model and settings whose
+    //           goal_id is dataset_.goal_id().
+    //        b. Call think(dataset_[i].state). Count a sample as classified
+    //           when prediction_count() is nonzero. Count it correct when
+    //           result.is_top({dataset_[i].goal}) is true; append its uint32
+    //           sample index to correct_samples.
+    //        c. correct_count is correct_samples.size(). Precision is the sum
+    //           of dataset certainty for correct samples divided by the sum
+    //           for classified samples, or 0 when no sample was classified.
+    //      The leaf score formula is deliberately not part of this report
+    //      calculation; it remains unspecified in leafs.hpp.
+    //   7. Return the completed model.
     //
-    // Needs <dataset.hpp>, <thinker/tree.hpp> and <utility> (std::move)
-    // in tree.cpp.
+    // Needs <dataset.hpp>, <thinker/tree.hpp>, <functional> and <utility>
+    // (std::move) in tree.cpp.
     // May throw std::bad_alloc; `_report` may then be only partly filled.
     equinox::tree learn(report& _report) const;
 
@@ -171,7 +175,7 @@ private:
     // The training data. Bound by the constructor, never modified.
     const equinox::dataset& dataset_;
 
-    // The weights (see `weights` in nodes.hpp). Bound by the
+    // The weights (see `weights` in leafs.hpp). Bound by the
     // constructor, never modified through this reference.
     const weights& weights_;
 
