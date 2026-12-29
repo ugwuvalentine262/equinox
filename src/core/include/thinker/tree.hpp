@@ -7,8 +7,8 @@
 // that class's private members. thinker::tree::result is implemented in a
 // .cpp file from the comments below.
 //
-// The filtering types (thinker::binding, thinker::pattern and
-// thinker::filters) are defined in <thinker/leaf.hpp>.
+// The leaf helper, its filters and their binding/pattern types are defined
+// in <thinker/leafs.hpp>; node traversal is defined in <thinker/nodes.hpp>.
 //
 // Inside the namespace `tree` is thinker::tree, so the model is always
 // written equinox::tree. There are no variables; generalisation is handled
@@ -28,7 +28,8 @@
 #include <state.hpp>   // equinox::state (the thinker's input)
 #include <tree.hpp>    // equinox::tree
 
-#include <thinker/leaf.hpp>  // binding, pattern, filters
+#include <thinker/leafs.hpp> // leaf helper, filters, binding and pattern
+#include <thinker/nodes.hpp> // node traversal result
 
 namespace equinox::thinker {
 
@@ -56,9 +57,10 @@ public:
     // The hyperparameters of a tree thinker: the settings that control what
     // think() predicts.
     //
-    // The struct is an aggregate: no constructor is declared, and every
-    // member has a default. hyperparams{ filters, limit, goal_id } sets
-    // them in declaration order.
+    // It inherits the leaf prediction settings and their defaults. This
+    // struct adds only goal_id and its default. The protected default
+    // constructor means callers construct a public derived settings type,
+    // such as thinker::boost::hyperparams.
     //
     // NONE of the members is const. They can be changed after construction,
     // and whole objects can be copy- and move-assigned.
@@ -73,32 +75,21 @@ public:
     //
     // Nothing here is validated. (Loading from JSON is done by
     // thinker::boost::hyperparams.)
-    struct hyperparams {
-        // The default values of the numeric members. This is the ONE place
-        // these numbers are written. boost::hyperparams::defaults INHERITS
-        // from this struct. `filters` has no entry here: its default is
-        // written on the member itself.
-        struct defaults {
-            // The most predictions of ONE tree.
-            static constexpr std::size_t max_tree_prediction = 50;
-
+    struct hyperparams : leafs::hyperparams {
+        // Inherits max_tree_prediction's default from leafs. This is the
+        // single place where the tree-specific goal id default is written;
+        // boost::hyperparams::defaults inherits both values from here.
+        struct defaults : leafs::hyperparams::defaults {
             // The goal id used when the caller sets none. 0 is also a legal
             // id, so it does not mean "unset".
             static constexpr std::uint32_t goal_id = 0;
         };
 
-        // Which predicted tuples are accepted (see thinker::filters). The
-        // default {{}} is ONE element, an empty pattern, which accepts every
-        // tuple. It is NOT an empty set, which would accept nothing.
-        // (The type is qualified because the member has the same name.)
-        thinker::filters filters{{}};
-
-        // The max prediction of each tree. 0 is legal and gives no
-        // predictions.
-        std::size_t max_tree_prediction = defaults::max_tree_prediction;
-
         // The id of the goal being predicted.
         std::uint32_t goal_id = defaults::goal_id;
+
+    protected:
+        hyperparams() = default;
     };
 
     // ---------------------------------------------------------------------
@@ -407,9 +398,9 @@ public:
         //     directly (see think()) and so adds predictions without going
         //     through another result.
         //   * thinker::leaf, the inference side of a leaf
-        //     (<thinker/leaf.hpp>).
+        //     (<thinker/leafs.hpp>).
         friend class thinker::tree;
-        friend class thinker::leaf;
+        friend class thinker::leafs;
 
         // Adds one contribution to the prediction `key`: `votes` is added
         // to its votes and `score` to its score. The prediction is inserted
@@ -528,17 +519,18 @@ public:
     //      not apply) and nothing is thrown. This matches the boost
     //      thinker. An empty tree also returns the result with no
     //      predictions, but still goes through step 6.
-    //   3. Generate tuples from the tree. NOT SPECIFIED YET: depends on the
-    //      contents of node and leaf.
-    //      Add every generated tuple with add_(tuple, 1, score), where
-    //      score > 0 comes from the tree (NOT SPECIFIED YET). A tuple
-    //      generated several times gets votes > 1.
-    //   4. Drop tuples the filters do not accept (see filters). Only
-    //      accepted tuples count towards limit. The filters must hold at
-    //      least one pattern; this is not checked, and empty filters accept
-    //      nothing. Contradictions are not scanned for.
-    //   5. Stop once the result holds limit distinct tuples. The
-    //      enumeration order must be deterministic.
+    //   3. Construct thinker::nodes with tree_.nodes_ and ask it to think on
+    //      state. If its result is malformed or does not name a valid leaf,
+    //      there are no predictions for this input.
+    //   4. Otherwise construct thinker::leafs with tree_.leafs_ and the
+    //      inherited leaf hyperparams. Pass the nodes result to leafs::think.
+    //      The leaf result contains a flat vector of goal constants and its
+    //      arity; each consecutive arity-sized segment is one tuple. Add
+    //      each tuple with add_(tuple, 1, leaf_result.score). A tuple is
+    //      added at most once by this leaf.
+    //   5. The leaf thinker applies filters and stops after at most
+    //      max_tree_prediction distinct accepted tuples. Enumeration order
+    //      is deterministic.
     //   6. Before returning (also when empty, except for the limit of 0
     //      in step 2), increment the histogram entry prediction_count()
     //      by 1 (this result is ONE source).
