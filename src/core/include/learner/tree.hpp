@@ -134,40 +134,38 @@ public:
     //      mismatch that must be caught before a binding can be appended.
     //   2. Construct a local equinox::leafs destination using
     //      hyperparams_.goal_concepts. Construct a learner::leafs helper
-    //      bound to dataset_, weights_ and hyperparams_.
+    //      bound to dataset_, weights_, hyperparams_ and
+    //      static_cast<leafs::report&>(_report). Create one
+    //      leafs::accumulation accumulator for this tree.
     //   3. Construct learner::nodes with dataset_, weights_, hyperparams_,
-    //      and a callback capturing the destination, leaf helper and report.
+    //      and a callback capturing the destination and leaf helper. For each
+    //      terminal branch, pass the same accumulator by reference to
+    //      add_leaf(). It persists across callback calls and is initialized
+    //      once before tree construction.
     //      The callback calls leaf_helper.add_leaf(destination, samples,
-    //      contexts, matching, score, leaf_report), passing through the
+    //      contexts, matching, score, accumulation), passing through the
     //      objective result and score that the recursive node learner
     //      inherited from its parent split. It returns that optional index to
     //      the node learner. The node learner writes a valid or invalid
     //      terminal node based on whether the callback returned an index.
-    //   4. Call nodes_learner.learn(_report) to produce the node stream and
-    //      populate node_count, test_count, and leaf_count. The leaf helper
-    //      appends valid leaf records in the same order that terminal nodes
-    //      are visited, so every returned index names its matching record.
+    //   4. Call nodes_learner.learn(static_cast<nodes::report&>(_report)) to
+    //      produce the node stream and populate node_count and test_count.
+    //      add_leaf() increments leaf_count and merges per-leaf accumulation
+    //      into `_report` only after a valid leaf was appended. Leaf records
+    //      are appended in terminal-node visitation order, so every returned
+    //      index names its matching record.
     //   5. Move the node stream and leaf destination into
     //          equinox::tree model(dataset_.goal_id(), nodes, leaf_destination).
     //      If the model constructor rejects it, return the empty model and
     //      reset `_report` to report{}.
-    //   6. Fill the classification fields in the leaf report using the
-    //      completed model and each dataset sample in ascending index order:
-    //        a. Construct thinker::tree with the model and settings whose
-    //           goal_id is dataset_.goal_id().
-    //        b. Call think(dataset_[i].state). Count a sample as classified
-    //           when prediction_count() is nonzero. Count it correct when
-    //           result.is_top({dataset_[i].goal}) is true; append its uint32
-    //           sample index to correct_samples.
-    //        c. correct_count is correct_samples.size(). Precision is the sum
-    //           of dataset certainty for correct samples divided by the sum
-    //           for classified samples, or 0 when no sample was classified.
-    //      The leaf score formula is deliberately not part of this report
-    //      calculation; it remains unspecified in leafs.hpp.
-    //   7. Return the completed model.
+    //   6. Sort _report.correct_samples after all leaf callbacks complete.
+    //      Return the completed model. The leaf report summarizes all valid
+    //      leaves in the tree: classification counts, correct sample indexes
+    //      and certainty-weighted precision are merged after each successful
+    //      add_leaf(). Invalid leaves contribute nothing.
     //
-    // Needs <dataset.hpp>, <thinker/tree.hpp>, <functional> and <utility>
-    // (std::move) in tree.cpp.
+    // Needs <dataset.hpp>, <algorithm> (to sort correct_samples),
+    // <functional> and <utility> (std::move) in tree.cpp.
     // May throw std::bad_alloc; `_report` may then be only partly filled.
     equinox::tree learn(report& _report) const;
 

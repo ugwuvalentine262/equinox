@@ -62,10 +62,7 @@ public:
         hyperparams() = default;
     };
 
-    // Leaf-training counters. Plain data, all zero and empty by default.
-    // add_leaf() increments leaf_count only when it appends a valid leaf;
-    // learner::tree fills the classification metrics after the whole tree
-    // has been assembled.
+    // Tree-level report fields accumulated as valid leaves are added.
     struct report {
         // Number of leafs of the tree.
         std::size_t leaf_count = 0;
@@ -84,19 +81,53 @@ public:
         double precision = 0;
     };
 
+    // Running values accumulated across the valid leaves of one tree.
+    // learner::tree creates one object before visiting terminal nodes and
+    // passes the same object to every add_leaf() call. add_leaf() stages the
+    // values for a candidate leaf locally; only after a valid leaf has been
+    // appended does it merge them into this accumulator and copy the public
+    // totals into the report reference owned by learner::leafs. Invalid leafs
+    // leave both objects unchanged.
+    struct accumulation {
+        // Distinct branch samples for which at least one prediction is
+        // produced by this leaf's complete binding. A sample is counted once
+        // even if it matches several bound goals.
+        std::size_t classified_count = 0;
+
+        // Distinct classified samples whose complete goal is in the leaf's
+        // common objective intersection.
+        std::size_t correct_count = 0;
+
+        // Dataset indexes of correct samples accumulated so far. Valid leaves
+        // partition training samples, so there are no duplicates; sort once
+        // after every leaf has been visited.
+        sample_indexes correct_samples;
+
+        // Certainty denominators/numerators used to compute tree-level
+        // precision as correct_certainty / classified_certainty. The report
+        // stores only the final ratio, so these totals are merged as each
+        // valid leaf is appended.
+        double classified_certainty = 0.0;
+        double correct_certainty = 0.0;
+    };
+
     // Binds the learner to its inputs. Nothing is copied, read or checked,
-    // so all three arguments must outlive this object.
+    // so all four arguments must outlive this object.
+    //
+    // The report must outlive this helper. add_leaf() updates it only after a
+    // valid leaf has been fully computed and appended.
     //
     // Implement: initialize data_ with data, weights_ with sample_weights,
-    // and hyperparams_ with params, in that order. Empty body.
+    // hyperparams_ with params, and report_ with tree_report, in that order.
     leafs(const equinox::dataset& data,
           const weights& sample_weights,
-          const hyperparams& params);
+          const hyperparams& params,
+          report& tree_report);
 
     // Deleted so that a temporary cannot leave a dangling reference.
-    leafs(const equinox::dataset&&, const weights&, const hyperparams&) = delete;
-    leafs(const equinox::dataset&, const weights&&, const hyperparams&) = delete;
-    leafs(const equinox::dataset&, const weights&, const hyperparams&&) = delete;
+    leafs(const equinox::dataset&&, const weights&, const hyperparams&, report&) = delete;
+    leafs(const equinox::dataset&, const weights&&, const hyperparams&, report&) = delete;
+    leafs(const equinox::dataset&, const weights&, const hyperparams&&, report&) = delete;
 
     // Consumes the objective result already computed for one terminal branch
     // and, if it has a valid complete binding, appends that leaf to
@@ -131,15 +162,21 @@ public:
     // objective.hpp and objective_utils.hpp, but score production remains
     // open.
     //
-    // `_report.leaf_count` counts only leaves successfully appended. The
-    // caller resets the report once before starting tree construction.
+    // `_accumulation` is the tree's running accumulator. After deriving the
+    // complete binding and leaf score, compute this leaf's classified sample
+    // set (samples that match at least one bound goal) and correct sample set
+    // (the objective common_elements). Stage their counts and certainty sums
+    // locally. If the leaf is invalid or cannot be appended, neither the
+    // accumulator nor the tree report changes. Once append succeeds, merge
+    // the staged values into `_accumulation`, increment leaf_count, and copy
+    // cumulative counts, correct indexes and precision into report_.
     std::optional<std::uint32_t> add_leaf(
         equinox::leafs& destination,
         const sample_indexes& samples,
         const std::vector<context>& contexts,
         const objective::result& matching,
         double score,
-        report& _report) const;
+        accumulation& _accumulation);
 
 private:
     // The training samples. Not owned.
@@ -150,6 +187,10 @@ private:
 
     // The settings. Not owned.
     const hyperparams& hyperparams_;
+
+    // The tree-level report being accumulated during leaf construction.
+    // Not owned; it is supplied by and must outlive the owning tree learner.
+    report& report_;
 };
 
 } // namespace equinox::learner
