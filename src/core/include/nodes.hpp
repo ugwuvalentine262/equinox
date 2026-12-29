@@ -195,6 +195,10 @@ public:
     // Takes an already encoded stream. The bytes are NOT checked here.
     explicit nodes(byte_vector bytes);
 
+    // True when the packed stream contains no bytes (and therefore no
+    // encoded nodes).
+    bool empty() const noexcept;
+
     // Writes the record described in section 5. Returns true if every byte
     // was written and `out` is still good, else false. Never throws.
     bool write(std::ostream& out) const;
