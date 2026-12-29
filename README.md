@@ -1,0 +1,207 @@
+# Equinox
+
+Equinox is a C++20 system for learning decision-tree ensembles and using them
+to predict numeric goal tuples from numeric facts. The repository contains a
+core library, an offline/online learner program, and an online NATS prediction
+service.
+
+## What is in the repository
+
+```text
+  src/core/
+    include/                 Public model, dataset, learner, and thinker headers
+    learner/                 Tree and boosting training algorithms
+    thinker/                 Tree and boosting prediction algorithms
+    state.cpp                Fact-state loading and indexing
+    dataset.cpp              Dataset validation and loading
+    nodes.cpp, leafs.cpp,
+    tree.cpp, boost.cpp      Model storage and binary serialization
+  src/tools/
+    learner/                 equinox-learner command-line program
+    thinker/                 equinox-thinker command-line program
+    common/                  NATS chunk-transfer and JSON helpers
+  samples/                   Runtime configuration examples and dataset placeholder
+```
+
+`equinox::state` stores concept facts `P(c)` and role facts `R(a, b)`. Predicate
+and constant identifiers are unsigned 32-bit integers. A dataset supplies a
+goal id, goal arity, and samples. Each sample contains a state, a goal tuple,
+and a certainty in `(0, 1]`.
+
+The learner builds packed decision trees and combines them with Equinox's
+custom boosting procedure. A tree test intersects concept or role-derived
+constant sets. The thinker follows each input through the packed tree, expands
+the reached leaf's goal bindings, applies tuple filters, and merges tree
+predictions. Prediction scores rank outputs; they are not probabilities.
+
+## Build status
+
+The root `CMakeLists.txt` currently calls `add_subdirectory(src/core)`, but
+this checkout does not contain `src/core/CMakeLists.txt`. As a result, the
+documented top-level CMake/Make build cannot configure until the core target's
+CMake file is added.
+
+The build scripts require CMake 3.20+, a C++20 compiler, OpenSSL, and an
+installed NATS C package exporting `cnats::nats_static`. The Makefile accepts
+dependency path overrides, for example:
+
+```sh
+make NATS_ROOT=/path/to/nats OPENSSL_ROOT_DIR=/path/to/openssl
+```
+
+The root build is intended to place binaries in `build/bin/`:
+
+```text
+build/bin/equinox-learner
+build/bin/equinox-thinker
+```
+
+Both programs accept `-c <file>` or `--config <file>`. `--help`, `--version`,
+and `--author` are also supported. Run `--help` for the current full
+configuration reference and exit-status details.
+
+## Dataset and state JSON
+
+A dataset is one JSON object. There is no separate schema file:
+
+```json
+{
+  "goal": { "id": 7, "arity": 1 },
+  "samples": [
+    {
+      "state": {
+        "concepts": [[10, 1], [20, 1]],
+        "roles": []
+      },
+      "goal": [1],
+      "certainty": 1.0
+    }
+  ]
+}
+```
+
+Each concept entry is `[predicate, constant]`; each role entry is
+`[predicate, subject, object]`. A sample goal has exactly the declared arity,
+and every goal constant must occur in that sample's state. State concept and
+role predicate ids cannot overlap. Role arguments must also occur in a
+concept fact. Repeated fact entries are deduplicated by the state loader.
+
+`certainty` must be a finite JSON floating-point number in `(0, 1]`; write
+`1.0`, not the integer literal `1`. JSON text at the tool boundary rejects
+duplicate object keys.
+
+## Learner
+
+The offline learner reads datasets and writes a serialized boost model:
+
+```sh
+equinox-learner -c learner-offline.json
+```
+
+Offline runtime configuration requires `mode: "offline"` and a `model` path.
+Provide `trainset`, a nonempty `testset` array, or both. Training requires a
+`hyperparameters` object containing all eleven fields:
+
+```json
+{
+  "learning_rate": "default",
+  "min_accuracy": "default",
+  "min_precision": "default",
+  "min_samples_split": "default",
+  "min_samples_leaf": "default",
+  "max_population": "default",
+  "min_correct": "default",
+  "max_retries": "default",
+  "max_similarity": "default",
+  "test_budgets": "default",
+  "goal_concepts": [10]
+}
+```
+
+`goal_concepts` must contain one predicate id for each goal argument. The
+other fields accept their documented literal values or the string
+`"default"`. `test_budgets` can also be an ordered array of
+`{"complexity": n, "attempts": n}` entries. The learner help output gives
+the accepted ranges and defaults.
+
+The offline report includes training results (or `null` for a test-only run)
+and one testing result per usable testset. Accuracy and precision are weighted
+by sample certainty; correct-sample counts are unweighted. An invalid testset
+is omitted and reported as an error.
+
+Online mode subscribes to the configured trainset and shutdown subjects and
+publishes models to its model subject. A trainset message is an object with a
+`hyperparameters` member (the same eleven-field shape shown above) and a
+`trainset` member containing the dataset object shown earlier. Hyperparameters
+are supplied per training request in online mode.
+
+## Thinker
+
+The thinker subscribes to model, state, and shutdown subjects and publishes
+prediction JSON. A state request has both required members:
+
+```json
+{
+  "hyperparameters": {
+    "goal_id": 7,
+    "max_tree_prediction": 50,
+    "max_total_prediction": 10,
+    "filters": [
+      { "bindings": [{ "index": 0, "constant": 1 }], "reject": false }
+    ]
+  },
+  "state": {
+    "concepts": [[10, 1]],
+    "roles": []
+  }
+}
+```
+
+Thinker hyperparameter fields are optional. `goal_id` selects matching trees;
+`max_tree_prediction` limits accepted tuples from each tree (range 0 to 10,000);
+`max_total_prediction` limits exported predictions. Filters are partial tuple
+patterns: at least one permitting pattern must match, and any matching reject
+pattern excludes the tuple. An empty permitting pattern matches every tuple.
+
+The response includes `goal_id`, total and exported prediction counts,
+ranked predictions (`score`, `votes`, and tuple), and a histogram of how many
+predictions each tree produced. Equal top scores are all considered top
+predictions by the core result API.
+
+## NATS messages
+
+The learner and thinker send large payloads as numbered chunks, including
+payloads that fit in one chunk. Each message begins with a 32-byte header
+containing a transfer id, total payload size, `PXCH` marker, chunk index/count,
+and CRC-32 of the full payload. Chunk fields use native byte order. Publishers
+and external clients on these subjects must use the same framing described in
+[`chunk_transfer.hpp`](src/tools/common/chunk_transfer.hpp).
+
+Shutdown messages are unchunked; any message on the configured shutdown
+subject requests a clean stop. The services retry their initial NATS
+connection according to `retry`; they do not automatically reconnect after an
+established connection is lost.
+
+## Model files
+
+Nodes and leaf records each have their own native-endian binary record. A
+complete tree wraps its goal id, node record, and leaf record in a versioned
+envelope with a byte-order marker and SHA-256 digest. Boost models contain
+ordered tree records. Tree construction checks the packed node graph,
+descriptor encodings, path-local derived references, leaf indexes, and leaf
+bindings. The digest detects payload corruption; it does not authenticate the
+writer.
+
+Models are native-endian and are rejected on machines with the opposite byte
+order. Open model files in binary mode.
+
+## Samples and third-party code
+
+`samples/` currently contains offline, online, and thinker runtime examples.
+Its `dataset.json` is a placeholder with an empty `samples` array, so it does
+not pass dataset validation until populated with training examples.
+
+The repository includes nlohmann/json and picosha2 headers. Their license
+notices are retained in `src/core/include/nlohmann/json.hpp` and
+`src/core/picosha2.h`; see [`LICENSE.txt`](LICENSE.txt) for the project
+license.
