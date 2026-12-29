@@ -29,7 +29,7 @@
 
 #include <state.hpp>   // equinox::state
 
-namespace equinox {
+namespace equinox::thinker {
 
 struct context {
     // Derived roles. A set descriptor names one by its 16-bit position.
@@ -68,6 +68,6 @@ struct context {
     derived_concept_vector derived_concepts;
 };
 
-} // namespace equinox
+} // namespace equinox::thinker
 
 #endif // EQUINOX_CONTEXT_HPP
