@@ -163,10 +163,15 @@ public:
     //      leaves in the tree: classification counts, correct sample indexes
     //      and certainty-weighted precision are merged after each successful
     //      add_leaf(). Invalid leaves contribute nothing.
+    //   7. Catch every exception raised during learning or model assembly.
+    //      Log std::exception::what() to std::clog (or a generic message for
+    //      a non-standard exception), reset `_report`, and return an empty
+    //      model. No partial report or partially assembled local model escapes.
     //
     // Needs <dataset.hpp>, <algorithm> (to sort correct_samples),
-    // <functional> and <utility> (std::move) in tree.cpp.
-    // May throw std::bad_alloc; `_report` may then be only partly filled.
+    // <functional>, <iostream>, <exception> and <utility> (std::move) in
+    // tree.cpp. Exceptions from these operations and from the delegated
+    // learners are caught by learn().
     equinox::tree learn(report& _report) const;
 
 private:
