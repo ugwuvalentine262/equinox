@@ -20,7 +20,7 @@ service.
     learner/                 equinox-learner command-line program
     thinker/                 equinox-thinker command-line program
     common/                  NATS chunk-transfer and JSON helpers
-  samples/                   Runtime configuration examples and dataset placeholder
+  samples/                   Runtime configuration examples and a dataset example
 ```
 
 `equinox::state` stores concept facts `P(c)` and role facts `R(a, b)`. Predicate
@@ -34,12 +34,7 @@ constant sets. The thinker follows each input through the packed tree, expands
 the reached leaf's goal bindings, applies tuple filters, and merges tree
 predictions. Prediction scores rank outputs; they are not probabilities.
 
-## Build status
-
-The root `CMakeLists.txt` currently calls `add_subdirectory(src/core)`, but
-this checkout does not contain `src/core/CMakeLists.txt`. As a result, the
-documented top-level CMake/Make build cannot configure until the core target's
-CMake file is added.
+## Build requirements
 
 The build scripts require CMake 3.20+, a C++20 compiler, OpenSSL, and an
 installed NATS C package exporting `cnats::nats_static`. The Makefile accepts
@@ -62,23 +57,8 @@ configuration reference and exit-status details.
 
 ## Dataset and state JSON
 
-A dataset is one JSON object. There is no separate schema file:
-
-```json
-{
-  "goal": { "id": 7, "arity": 1 },
-  "samples": [
-    {
-      "state": {
-        "concepts": [[10, 1], [20, 1]],
-        "roles": []
-      },
-      "goal": [1],
-      "certainty": 1.0
-    }
-  ]
-}
-```
+A dataset is one JSON object. There is no separate schema file. See
+[`samples/dataset.json`](samples/dataset.json) for a dataset example.
 
 Each concept entry is `[predicate, constant]`; each role entry is
 `[predicate, subject, object]`. A sample goal has exactly the declared arity,
@@ -100,30 +80,17 @@ equinox-learner -c learner-offline.json
 
 Offline runtime configuration requires `mode: "offline"` and a `model` path.
 Provide `trainset`, a nonempty `testset` array, or both. Training requires a
-`hyperparameters` object containing all eleven fields:
-
-```json
-{
-  "learning_rate": "default",
-  "min_accuracy": "default",
-  "min_precision": "default",
-  "min_samples_split": "default",
-  "min_samples_leaf": "default",
-  "max_population": "default",
-  "min_correct": "default",
-  "max_retries": "default",
-  "max_similarity": "default",
-  "test_budgets": "default",
-  "goal_concepts": [10]
-}
-```
+`hyperparameters` object containing all eleven fields. See
+[`samples/learner-offline.json`](samples/learner-offline.json) and
+[`samples/learner-online.json`](samples/learner-online.json) for complete
+configuration examples.
 
 `goal_concepts` must contain one predicate id for each goal argument. Every
 listed predicate must occur in the concept facts of every training
 sample. The other fields accept their documented literal values or the string
-`"default"`. `test_budgets` can also be an ordered array of
-`{"complexity": n, "attempts": n}` entries. The learner help output gives
-the accepted ranges and defaults.
+`"default"`. `test_budgets` can also be an ordered array of entries with
+`complexity` and `attempts` fields. The learner help output gives the accepted
+ranges and defaults.
 
 The offline report includes training results (or `null` for a test-only run)
 and one testing result per usable testset. Accuracy and precision are weighted
@@ -131,32 +98,16 @@ by sample certainty; correct-sample counts are unweighted. An invalid testset
 is omitted and reported as an error.
 
 Online mode subscribes to the configured trainset and shutdown subjects and
-publishes models to its model subject. A trainset message is an object with a
-`hyperparameters` member (the same eleven-field shape shown above) and a
-`trainset` member containing the dataset object shown earlier. Hyperparameters
-are supplied per training request in online mode.
+publishes models to its model subject. A trainset message contains a
+`hyperparameters` member and a `trainset` member containing a dataset.
+Hyperparameters are supplied per training request in online mode; see
+[`samples/learner-online.json`](samples/learner-online.json).
 
 ## Thinker
 
 The thinker subscribes to model, state, and shutdown subjects and publishes
-prediction JSON. A state request has both required members:
-
-```json
-{
-  "hyperparameters": {
-    "goal_id": 7,
-    "max_tree_prediction": 50,
-    "max_total_prediction": 10,
-    "filters": [
-      { "bindings": [{ "index": 0, "constant": 1 }], "reject": false }
-    ]
-  },
-  "state": {
-    "concepts": [[10, 1]],
-    "roles": []
-  }
-}
-```
+prediction JSON. A state request has `hyperparameters` and `state` members.
+See [`samples/thinker.json`](samples/thinker.json) for a complete example.
 
 Thinker hyperparameter fields are optional. `goal_id` selects matching trees;
 `max_tree_prediction` limits accepted tuples from each tree (range 0 to 10,000);
@@ -198,9 +149,8 @@ order. Open model files in binary mode.
 
 ## Samples and third-party code
 
-`samples/` currently contains offline, online, and thinker runtime examples.
-Its `dataset.json` is a placeholder with an empty `samples` array, so it does
-not pass dataset validation until populated with training examples.
+`samples/` contains offline learner, online learner, and thinker runtime
+examples, plus a small dataset example.
 
 The repository includes nlohmann/json and picosha2 headers. Their license
 notices are retained in `src/core/include/nlohmann/json.hpp` and
