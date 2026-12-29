@@ -66,7 +66,8 @@ std::string format_report(const learner_type::report* training,
                           const std::vector<test_report>& testing);
 
 // Trains a model. Returns false when the number of goal concepts differs from
-// the goal arity, or when the learner produced an empty model. `samples` and
+// the goal arity, any configured goal concept predicate is absent from a
+// training sample, or the learner produced an empty model. `samples` and
 // `parameters` are passed on to the learner by const reference (not copied).
 bool train_model(const dataset& samples, const hyperparameters& parameters,
                  model_type& model, learner_type::report& report);

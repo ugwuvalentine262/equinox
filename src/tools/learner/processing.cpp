@@ -273,8 +273,9 @@ std::string format_report(const learner_type::report* training,
 }
 
 // Trains a model and fills `report`. Returns false (after logging) when the
-// number of goal concepts differs from the dataset's goal arity, or when the
-// learner produced an empty model.
+// goal concept list does not match the goal arity, a requested goal concept
+// predicate is absent from any training sample, or the learner produced an
+// empty model.
 //
 // Both offline and online training come through here, so the arity check
 // covers both modes.
@@ -296,6 +297,27 @@ bool train_model(const dataset& samples, const hyperparameters& parameters,
                   << " entries, but the dataset's goal arity is "
                   << samples.goal_arity() << '\n';
         return false;
+    }
+
+    // Every configured goal concept must be available in every training
+    // sample. The tree learner uses these predicates to construct each
+    // argument's candidate values; silently absent predicates would otherwise
+    // make those goal positions unbindable for the affected samples.
+    if (samples) {
+        for (std::size_t sample_index = 0; sample_index < samples.size();
+             ++sample_index) {
+            for (std::size_t goal_index = 0;
+                 goal_index < parameters.goal_concepts.size(); ++goal_index) {
+                const std::uint32_t predicate =
+                    parameters.goal_concepts[goal_index];
+                if (samples[sample_index].state.find_concept(predicate) == nullptr) {
+                    std::cerr << "goal_concepts[" << goal_index << "] (predicate "
+                              << predicate << ") is missing from training sample "
+                              << sample_index << '\n';
+                    return false;
+                }
+            }
+        }
     }
 
     learner_type learner(samples, parameters);  // binds by const reference

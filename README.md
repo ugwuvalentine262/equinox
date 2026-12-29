@@ -118,8 +118,9 @@ Provide `trainset`, a nonempty `testset` array, or both. Training requires a
 }
 ```
 
-`goal_concepts` must contain one predicate id for each goal argument. The
-other fields accept their documented literal values or the string
+`goal_concepts` must contain one predicate id for each goal argument. Every
+listed predicate must occur in the concept facts of every training
+sample. The other fields accept their documented literal values or the string
 `"default"`. `test_budgets` can also be an ordered array of
 `{"complexity": n, "attempts": n}` entries. The learner help output gives
 the accepted ranges and defaults.
