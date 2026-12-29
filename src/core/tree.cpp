@@ -15,6 +15,7 @@
 
 #include <algorithm>   // std::min
 #include <array>       // std::array for magic and digest bytes
+#include <bit>         // std::endian
 #include <cstddef>     // std::size_t
 #include <cstdint>     // fixed-width binary fields
 #include <cstring>     // std::memcmp
@@ -31,7 +32,6 @@
 
 #include <tree.hpp>    // equinox::tree, nodes, and leafs
 
-#include "endianness.hpp" // native byte-order marker
 #include "picosha2.h"     // SHA-256 over the payload
 
 namespace equinox {
@@ -50,6 +50,21 @@ constexpr std::uint32_t kFormatVersion = 1;
 // avoids asking iostreams to perform one multi-gigabyte operation and keeps
 // every transfer length comfortably representable by std::streamsize.
 constexpr std::size_t kTransferChunk = 64 * 1024;
+
+// The on-disk marker values are part of tree format version 1: one means
+// little-endian and two means big-endian. std::endian identifies the host;
+// translate it explicitly rather than relying on the enum's implementation
+// values being the same as our wire markers. A zero marker means this host
+// reports a mixed byte order that the format cannot represent.
+constexpr std::uint8_t native_order_marker() noexcept {
+    if constexpr (std::endian::native == std::endian::little) {
+        return 1;
+    } else if constexpr (std::endian::native == std::endian::big) {
+        return 2;
+    } else {
+        return 0;
+    }
+}
 
 // --------------------------------------------------------------------------
 // Error reporting helpers
@@ -544,8 +559,12 @@ bool tree::write(std::ostream& out) const {
         // These fixed fields use native byte order. The one-byte endianness
         // marker is read before them, so incompatible readers can reject the
         // record before interpreting any multi-byte value.
-        const std::uint8_t byte_order = static_cast<std::uint8_t>(
-            native_endianness());
+        const std::uint8_t byte_order = native_order_marker();
+        if (byte_order == 0) {
+            log_error("tree::write",
+                      "the host byte order is not supported by the tree format");
+            return false;
+        }
         const std::uint32_t version = kFormatVersion;
 
         if (!write_bytes(out, kMagic, kMagicSize) ||
@@ -600,12 +619,17 @@ bool tree::read(std::istream& in, bool& magic_read) {
             log_error("tree::read", "truncated endianness marker");
             return false;
         }
-        if (byte_order != static_cast<std::uint8_t>(endianness::little) &&
-            byte_order != static_cast<std::uint8_t>(endianness::big)) {
+        if (byte_order != 1 && byte_order != 2) {
             log_error("tree::read", "unknown endianness marker");
             return false;
         }
-        if (byte_order != static_cast<std::uint8_t>(native_endianness())) {
+        const std::uint8_t local_order = native_order_marker();
+        if (local_order == 0) {
+            log_error("tree::read",
+                      "the host byte order is not supported by the tree format");
+            return false;
+        }
+        if (byte_order != local_order) {
             log_error("tree::read",
                       "endianness mismatch: the tree was written on a machine with a different byte order");
             return false;

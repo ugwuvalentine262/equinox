@@ -26,7 +26,8 @@
 // -------------------------------------------------------------------------
 //
 //     magic bytes          "EQUINOX-DT" (10 bytes, no terminating '\0')
-//     uint8                writer endianness (enum from serialization.hpp)
+//     uint8                writer byte order (1 = little, 2 = big; detected
+//                          with the C++20 std::endian API)
 //     uint32               format version (1)
 //     uint64               payload size in bytes
 //     byte[payload size]   payload
