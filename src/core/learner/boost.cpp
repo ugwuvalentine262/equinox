@@ -537,15 +537,10 @@ equinox::boost boost::learn(report& _report) {
     // Rejections in a row, NOT in total.
     std::uint32_t retries = 0;
 
-    // The tree hyperparams default constructor is protected so derived
-    // settings types can reuse the leaf defaults. This local derived type
-    // supplies the dataset's goal id while retaining default filters and the
-    // default per-tree prediction limit for training-time evaluation.
-    struct training_tree_settings : equinox::thinker::tree::hyperparams {
-        explicit training_tree_settings(std::uint32_t goal) {
-            goal_id = goal;
-        }
-    } prediction_settings(dataset_.goal_id());
+    // Use the leaf defaults for filters and the per-tree prediction limit,
+    // while setting the goal id to the dataset being evaluated.
+    equinox::thinker::tree::hyperparams prediction_settings;
+    prediction_settings.goal_id = dataset_.goal_id();
 
     // Only accepted trees count towards max_population.
     while (model.ensemble_.size() < hyperparams_.max_population) {
