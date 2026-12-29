@@ -62,9 +62,8 @@ cmake_minimum_required(VERSION 3.20)
 # declared in their own CMakeLists.txt files). Format: MAJOR.MINOR.PATCH.
 project(Equinox VERSION 1.0.0 LANGUAGES CXX)
 
-# The source uses C++17-compatible features, but C++20 is the supported build
-# mode. Requiring the standard prevents a compiler from silently selecting an
-# older language mode with subtly different library behavior.
+# The source and public headers require C++20. Requiring the standard prevents
+# a compiler from silently selecting an older language mode.
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

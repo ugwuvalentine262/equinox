@@ -37,22 +37,13 @@ add_executable(equinox-thinker
     processing.hpp
 )
 
-# The service waits on a std::mutex / std::condition_variable while the NATS
-# library calls back from its own threads (nats_service.hpp), and pauses with
-# std::this_thread between connection attempts (nats_service.cpp). Some
-# toolchains (notably older Linux ones) need the thread library linked
-# explicitly for this. Threads::Threads does that portably, and adds nothing
-# where it is not needed, so it is harmless if EQUINOX_TOOLS_LINK_LIBRARIES
-# already brings threads in.
-find_package(Threads REQUIRED)
-
 # Link against:
 #   equinox-core                   - the Equinox library. Linking it also
 #                                     gives this target the core's public
 #                                     include folder and its C++20 requirement.
 #   EQUINOX_TOOLS_LINK_LIBRARIES   - NATS, OpenSSL and the platform libraries
 #                                     (built in src/tools/CMakeLists.txt).
-#   Threads::Threads               - the system's thread library (see above).
+#                                     This shared list includes Threads::Threads.
 #
 # The shared common/ include folder was already added by src/tools/CMakeLists.txt.
 #
@@ -61,7 +52,6 @@ find_package(Threads REQUIRED)
 target_link_libraries(equinox-thinker PRIVATE
     equinox-core
     ${EQUINOX_TOOLS_LINK_LIBRARIES}
-    Threads::Threads
 )
 
 # Expose the thinker's version to the C++ code as three preprocessor macros.
