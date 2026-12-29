@@ -352,11 +352,6 @@ boost::output boost::think(const input& state) const {
         return total;
     }
 
-    // The tree thinker's own hyperparams, the same for every tree, so they
-    // are built once here. Each tree thinker takes a copy.
-    const equinox::thinker::tree::hyperparams settings(
-        hyperparams_.filters, limit, hyperparams_.goal_id);
-
     // ---- Step 3: the trees, in ensemble order ----
     // The fixed order makes the floating-point sums reproducible to the bit.
     for (const auto& member : model_.ensemble_) {
@@ -372,7 +367,10 @@ boost::output boost::think(const input& state) const {
         }
 
         // ---- Step 4: let this tree think ----
-        const equinox::thinker::tree tree_thinker(member, settings);
+        // boost::hyperparams derives from tree::hyperparams, so pass the
+        // existing settings object directly. A standalone tree hyperparams
+        // object cannot be default-constructed outside its derived type.
+        const equinox::thinker::tree tree_thinker(member, hyperparams_);
 
         // ---- Step 5: merge ----
         // Votes and scores are added, and so are the histograms.

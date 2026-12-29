@@ -537,6 +537,16 @@ equinox::boost boost::learn(report& _report) {
     // Rejections in a row, NOT in total.
     std::uint32_t retries = 0;
 
+    // The tree hyperparams default constructor is protected so derived
+    // settings types can reuse the leaf defaults. This local derived type
+    // supplies the dataset's goal id while retaining default filters and the
+    // default per-tree prediction limit for training-time evaluation.
+    struct training_tree_settings : equinox::thinker::tree::hyperparams {
+        explicit training_tree_settings(std::uint32_t goal) {
+            goal_id = goal;
+        }
+    } prediction_settings(dataset_.goal_id());
+
     // Only accepted trees count towards max_population.
     while (model.ensemble_.size() < hyperparams_.max_population) {
         // 5a. Train one tree on the current weights. learn() fills
@@ -578,7 +588,8 @@ equinox::boost boost::learn(report& _report) {
 
         // A thinker for the new tree only. It refers to the tree inside the
         // ensemble, which is not modified while the thinker is in use.
-        const equinox::thinker::tree thinker(model.ensemble_.back());
+        const equinox::thinker::tree thinker(model.ensemble_.back(),
+                                             prediction_settings);
 
         // Sums of certainties, used to weight accuracy and precision: over
         // all samples, the classified ones (at least one prediction, right
