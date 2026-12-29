@@ -72,7 +72,10 @@ struct context {
 
     // Applies a test to this context. `test` and `test_bits` are the
     // encoded descriptors (test.hpp), without the end of test field. Every
-    // index in them must be valid here; nothing is checked.
+    // derived index in them must be valid here. Invalid/truncated descriptor
+    // encodings return false after restoring this context. A valid-format
+    // descriptor with an out-of-range derived index throws from vector::at;
+    // the context is restored before the exception propagates.
     //
     // The running result starts as the first operand. Each further operand
     // is intersected with it, and each intersection appends:
@@ -95,7 +98,9 @@ struct context {
     // operand types, count what apply() appended (as above) and remove that
     // many entries from the ends of derived_roles and derived_concepts.
     // Undo in reverse order of applying. Never call it after a false
-    // apply(). Nothing is checked.
+    // apply(). This is noexcept; malformed input or counts that cannot fit
+    // the vectors leave the context unchanged. Valid callers pass the same
+    // descriptor sequence that previously passed apply().
     void retract(const std::uint8_t* test, std::uint32_t test_bits) noexcept;
 };
 
