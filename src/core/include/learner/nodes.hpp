@@ -50,6 +50,8 @@ public:
             static constexpr std::uint32_t test_attempts = 3;
             static constexpr std::uint32_t min_samples_split = 2;
             static constexpr std::uint32_t min_samples_leaf = 1;
+            static constexpr std::uint32_t max_derived_concepts_for_matching =
+                10000;
         };
 
         // How many tests with one maximum complexity to try when looking for
@@ -96,6 +98,13 @@ public:
         // The fewest samples every leaf must hold. A split that would give
         // a child fewer than this is not allowed.
         std::uint32_t min_samples_leaf = defaults::min_samples_leaf;
+
+        // Maximum number of derived-concept indexes considered as rows by
+        // each goal-matching solve. It must be strictly greater than the goal
+        // arity so every goal position has a candidate plus room for recently
+        // derived concepts. Default: 10000.
+        std::uint32_t max_derived_concepts_for_matching =
+            defaults::max_derived_concepts_for_matching;
 
         // Controls the generation of the tests used for splitting: each
         // entry asks for `attempts` tests with at most the given `complexity`
@@ -178,10 +187,13 @@ public:
     //      collisions are treated as duplicates.
     //   3. Evaluate a candidate by applying it to each sample context in the
     //      node. A passing test routes left; an empty result routes right.
-    //      Build one goal-matching matrix per branch with
-    //      make_goal_matching_matrix(data_,
-    //      leaf_learner_.hyperparams_.goal_concepts, weights_,
-    //      branch_samples, contexts).
+    //      Rank derived-concept indexes using the cumulative points from
+    //      earlier completed matchings: the top goal-arity established
+    //      indexes by points, then entries appended by this candidate split,
+    //      then the remaining established indexes by points. Keep at most
+    //      max_derived_concepts_for_matching indexes. Build each branch matrix
+    //      from those original indexes and map selected matrix rows back to
+    //      their original derived_concepts positions after solving.
     //      That shared helper's full row/column/record contract is in the
     //      private goal_matching_utils.hpp. Call matcher_.solve(matrix) for
     //      each branch; it derives k as the smaller matrix dimension. This

@@ -16,6 +16,7 @@
     "test_budgets": "default",
     "bound_table_max_exponent": "default",
     "time_limit_ms": "default",
+    "max_derived_concepts_for_matching": "default",
     "goal_concepts": [0, 1]
   },
   "log": null,

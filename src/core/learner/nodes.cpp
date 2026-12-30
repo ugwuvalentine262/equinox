@@ -40,6 +40,8 @@ namespace equinox::learner {
 
 namespace {
 
+using matching_report = goal_matching::hyperparams::cumulative_report;
+
 // A candidate split together with all data needed to either recurse through
 // it or discard it. The goal-matching results are retained because they become
 // the inherited matching information of the left and right children if this
@@ -172,17 +174,108 @@ double branch_score(const goal_matching::result& matching) noexcept {
     return goal_matching::result::weighted_sum(matching.common_elements);
 }
 
+// Ranks bindable derived-concept indexes for one matching call. First keep
+// the goal-arity highest-scoring established indexes, then insert this
+// split's newly appended concepts, then append every remaining index in
+// score order. Ties use the original vector index for determinism.
+std::vector<std::size_t> rank_derived_concepts(
+    std::size_t row_count,
+    std::size_t goal_arity,
+    std::size_t new_begin,
+    std::size_t new_end,
+    std::uint32_t row_limit,
+    std::vector<std::size_t>& points) {
+    if (points.size() < row_count) {
+        points.resize(row_count, 0);
+    }
+
+    std::vector<std::size_t> by_points(row_count);
+    std::iota(by_points.begin(), by_points.end(), std::size_t{0});
+    std::sort(by_points.begin(), by_points.end(),
+              [&](std::size_t left, std::size_t right) {
+                  if (points[left] != points[right]) {
+                      return points[left] > points[right];
+                  }
+                  return left < right;
+              });
+
+    const std::size_t limit = std::min<std::size_t>(row_limit, row_count);
+    std::vector<std::size_t> ranked;
+    ranked.reserve(limit);
+    std::vector<bool> included(row_count, false);
+
+    new_begin = std::min(new_begin, row_count);
+    new_end = std::min(new_end, row_count);
+    const auto is_new = [&](std::size_t index) {
+        return index >= new_begin && index < new_end;
+    };
+
+    // Reserve the first goal-arity positions for the strongest indexes that
+    // were already present before this candidate split.
+    std::size_t top_count = 0;
+    for (const std::size_t index : by_points) {
+        if (top_count == goal_arity || ranked.size() == limit) {
+            break;
+        }
+        if (is_new(index)) {
+            continue;
+        }
+        ranked.push_back(index);
+        included[index] = true;
+        ++top_count;
+    }
+
+    // Fresh rows are the outputs appended by the candidate being evaluated.
+    // They follow the top-scoring group immediately and retain their natural
+    // append order. A row already selected above is never duplicated.
+    for (std::size_t index = new_begin;
+         index < new_end && ranked.size() < limit;
+         ++index) {
+        if (!included[index]) {
+            ranked.push_back(index);
+            included[index] = true;
+        }
+    }
+
+    // Fill the rest of the processing budget in descending point order.
+    for (const std::size_t index : by_points) {
+        if (ranked.size() == limit) {
+            break;
+        }
+        if (!included[index]) {
+            ranked.push_back(index);
+            included[index] = true;
+        }
+    }
+    return ranked;
+}
+
 // Solves the branch matrix with its largest possible row/column matching.
 // When there are fewer derived-concept rows than goal columns, this returns a
 // partial matching using every available row. Otherwise it binds every goal
 // position.
 goal_matching::result solve_branch(const goal_matching::matrix& cells,
                                    const goal_matching& matcher,
-                                   goal_matching::hyperparams::cumulative_report&
-                                       report) {
+                                   const std::vector<std::size_t>&
+                                       derived_concept_indexes,
+                                   std::vector<std::size_t>& points,
+                                   matching_report& report) {
     // Reuse the node learner's configured matcher so the table-memory and
     // per-solve time limits flow from the inherited hyperparameters.
-    return matcher.solve(cells, report);
+    goal_matching::result matching = matcher.solve(cells, report);
+    for (goal_matching::coordinate& selected : matching.selected_cells) {
+        selected.row = derived_concept_indexes.at(selected.row);
+        ++points.at(selected.row);
+    }
+    // The solver's order is by temporary ranked-row position. Restore the
+    // public coordinate order after converting each row back to its original
+    // derived_concepts index.
+    std::sort(matching.selected_cells.begin(), matching.selected_cells.end(),
+              [](const goal_matching::coordinate& left,
+                 const goal_matching::coordinate& right) {
+                  return left.row < right.row;
+              });
+    return matching;
 }
 
 // Scores one candidate after partitioning the current node's samples.
@@ -199,8 +292,11 @@ bool evaluate_candidate(split_candidate& candidate,
                         const weights& sample_weights,
                         std::uint32_t min_samples_leaf,
                         const goal_matching& matcher,
-                        goal_matching::hyperparams::cumulative_report&
-                            report) {
+                        std::uint32_t max_derived_concepts_for_matching,
+                        std::vector<std::size_t>& points,
+                        matching_report& report) {
+    const std::size_t existing_derived_count =
+        contexts.at(samples.front()).derived_concepts.size();
     applied_test applied(contexts, candidate.predicate);
     applied.partition(samples, candidate.left_samples,
                       candidate.right_samples);
@@ -219,13 +315,37 @@ bool evaluate_candidate(split_candidate& candidate,
     // Build each matrix while the left contexts still contain the derived
     // entries created by this candidate. Right contexts were unchanged by
     // apply() and therefore describe the right branch as they stand.
-    const goal_matching::matrix left_cells = make_goal_matching_matrix(
-        data, goal_concepts, sample_weights, candidate.left_samples, contexts);
-    const goal_matching::matrix right_cells = make_goal_matching_matrix(
-        data, goal_concepts, sample_weights, candidate.right_samples, contexts);
+    constexpr std::size_t max_bindable_rows =
+        static_cast<std::size_t>(std::numeric_limits<std::uint16_t>::max()) + 1;
+    const std::size_t left_row_count = std::min(
+        contexts.at(candidate.left_samples.front()).derived_concepts.size(),
+        max_bindable_rows);
+    const std::size_t left_fresh_begin =
+        std::min(existing_derived_count, left_row_count);
+    const std::vector<std::size_t> left_rows = rank_derived_concepts(
+        left_row_count, goal_concepts.size(), left_fresh_begin, left_row_count,
+        max_derived_concepts_for_matching, points);
+    {
+        const goal_matching::matrix left_cells = make_goal_matching_matrix(
+            data, goal_concepts, sample_weights, candidate.left_samples,
+            left_rows, contexts);
+        candidate.left_matching = solve_branch(left_cells, matcher, left_rows,
+                                               points, report);
+    }
 
-    candidate.left_matching = solve_branch(left_cells, matcher, report);
-    candidate.right_matching = solve_branch(right_cells, matcher, report);
+    const std::size_t right_row_count = std::min(
+        contexts.at(candidate.right_samples.front()).derived_concepts.size(),
+        max_bindable_rows);
+    const std::vector<std::size_t> right_rows = rank_derived_concepts(
+        right_row_count, goal_concepts.size(), right_row_count, right_row_count,
+        max_derived_concepts_for_matching, points);
+    {
+        const goal_matching::matrix right_cells = make_goal_matching_matrix(
+            data, goal_concepts, sample_weights, candidate.right_samples,
+            right_rows, contexts);
+        candidate.right_matching = solve_branch(right_cells, matcher,
+                                                right_rows, points, report);
+    }
 
     candidate.left_score = branch_score(candidate.left_matching);
     candidate.right_score = branch_score(candidate.right_matching);
@@ -294,6 +414,10 @@ equinox::nodes nodes::learn(report& _report) {
     // default no-solution result and its score is zero. Every later node gets
     // the exact result and score calculated for its branch by its parent.
     const goal_matching::result no_parent_matching{};
+    // Rank indexes by their accumulated participation in successful branch
+    // matchings throughout this tree. Index meaning is the position within a
+    // path's derived_concepts vector, shared by contexts at the same path.
+    std::vector<std::size_t> goal_matching_points;
 
     // The generic self parameter allows this recursive lambda to call itself
     // without type-erasing the function into std::function.
@@ -355,6 +479,9 @@ equinox::nodes nodes::learn(report& _report) {
                                             weights_,
                                             hyperparams_.min_samples_leaf,
                                             matcher_,
+                                            hyperparams_
+                                                .max_derived_concepts_for_matching,
+                                            goal_matching_points,
                                             _report)) {
                         continue;
                     }

@@ -9,20 +9,21 @@
 // ordering, goal concepts, or per-cell scores.
 //
 // For a non-empty branch `samples`:
-//   * each row i represents derived_concepts[i] in the branch contexts;
-//     include only bindable rows, i.e. i < min(size, 65536), because the
-//     resulting leaf binding is serialized as uint16_t;
+//   * each matrix row q represents derived_concepts[derived_concept_indexes[q]]
+//     in the branch contexts. Indexes outside the bindable range, 0 through
+//     65535, are ignored because leaf bindings are serialized as uint16_t;
 //   * each column j represents goal tuple position j and uses
 //     goal_concepts[j] as that position's input concept predicate;
 //   * for each sample s, intersect the constants in
 //     data[s].state.concepts()[goal_concepts[j]] with
-//     contexts[s].derived_concepts[i];
-//   * insert {s, weights[s] / intersection_size} in cell [i][j] only when
+//     contexts[s].derived_concepts[derived_concept_indexes[q]];
+//   * insert {s, weights[s] / intersection_size} in cell [q][j] only when
 //     the intersection is nonempty, contains data[s].goal[j], and the
 //     calculated score is greater than zero.
 //
 // Preconditions:
 //   * `samples` has unique, in-range dataset indexes;
+//   * `derived_concept_indexes` maps matrix rows to unique original indexes;
 //   * `goal_concepts.size() == data.goal_arity()`;
 //   * `weights.size() == data.size()` and weights are finite, non-negative,
 //     and sum to 1 (allowing the usual floating-point rounding error);
@@ -40,6 +41,7 @@
 #ifndef EQUINOX_LEARNER_GOAL_MATCHING_UTILS_HPP
 #define EQUINOX_LEARNER_GOAL_MATCHING_UTILS_HPP
 
+#include <cstddef>  // std::size_t
 #include <vector>
 
 #include <dataset.hpp>
@@ -55,6 +57,7 @@ goal_matching::matrix make_goal_matching_matrix(
     const equinox::goal_concept_vector& goal_concepts,
     const weights& sample_weights,
     const sample_indexes& samples,
+    const std::vector<std::size_t>& derived_concept_indexes,
     const std::vector<context>& contexts);
 
 } // namespace equinox::learner

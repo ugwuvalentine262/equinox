@@ -26,6 +26,7 @@ goal_matching::matrix make_goal_matching_matrix(
     const equinox::goal_concept_vector& goal_concepts,
     const weights& sample_weights,
     const sample_indexes& samples,
+    const std::vector<std::size_t>& derived_concept_indexes,
     const std::vector<context>& contexts) {
     // There are no rows to score when the branch has no samples. In normal
     // tree growth such a branch is rejected before this helper is called, but
@@ -38,9 +39,10 @@ goal_matching::matrix make_goal_matching_matrix(
     // sample to establish the row count, while excluding entries that cannot
     // be named by the uint16_t bindings in the serialized leaf model.
     const std::size_t first_sample = samples.front();
-    const std::size_t row_count = std::min<std::size_t>(
+    const std::size_t bindable_row_count = std::min<std::size_t>(
         contexts.at(first_sample).derived_concepts.size(),
         static_cast<std::size_t>(std::numeric_limits<std::uint16_t>::max()) + 1);
+    const std::size_t row_count = derived_concept_indexes.size();
     const std::size_t column_count = goal_concepts.size();
 
     // Allocate every row with the same number of goal-position columns.
@@ -54,8 +56,9 @@ goal_matching::matrix make_goal_matching_matrix(
     sample_indexes ordered_samples = samples;
     std::sort(ordered_samples.begin(), ordered_samples.end());
 
-    // For every sample, derived-concept row, and goal-position column, form
-    // the overlap of the configured input concept with the derived concept.
+    // For every sample, selected derived-concept row, and goal-position
+    // column, form the overlap with the original entry named by
+    // derived_concept_indexes[row].
     // The target must occur in that overlap, which ensures the target is both
     // available to the input-state goal concept and admitted by this path's
     // derived concept. Each sample appears at most once in each cell.
@@ -65,8 +68,12 @@ goal_matching::matrix make_goal_matching_matrix(
         const context& sample_context = contexts.at(sample);
 
         for (std::size_t row = 0; row < row_count; ++row) {
+            const std::size_t derived_index = derived_concept_indexes[row];
+            if (derived_index >= bindable_row_count) {
+                continue;
+            }
             const equinox::state::arg_vector& derived_constants =
-                sample_context.derived_concepts[row];
+                sample_context.derived_concepts[derived_index];
 
             for (std::size_t column = 0; column < column_count; ++column) {
                 const equinox::state::arg_vector* goal_values =

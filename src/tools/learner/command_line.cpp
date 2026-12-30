@@ -157,6 +157,7 @@ RUNTIME CONFIGURATION: OFFLINE TEMPLATE
       "min_correct": "default",       "max_retries": "default",
       "max_similarity": "default",    "test_budgets": "default",
       "bound_table_max_exponent": "default", "time_limit_ms": "default",
+      "max_derived_concepts_for_matching": "default",
       "goal_concepts": [0, 1]
     },
     "log": null,
@@ -199,7 +200,7 @@ RUNTIME CONFIGURATION: ONLINE TEMPLATE
              trainset_pending_bytes is at most 2147483647.
 
 HYPERPARAMETERS
-  All thirteen are required; each is a value or "default", except
+  All fourteen are required; each is a value or "default", except
   goal_concepts, which has no "default".
     learning_rate                                       number > 0
     min_accuracy, min_precision, max_similarity         number in (0, 1]
@@ -212,6 +213,8 @@ HYPERPARAMETERS
       maxima layer if it fits, or disable pruning otherwise (default 20)
     time_limit_ms                                       integer > 0, default 500
       matching returns its best complete assignment at deadline, if available
+    max_derived_concepts_for_matching                   integer > goal arity
+      maximum matching rows (default 10000)
     goal_concepts  non-empty array of integers >= 0, one concept per goal
                    argument
 

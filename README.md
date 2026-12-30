@@ -80,7 +80,7 @@ equinox-learner -c learner-offline.json
 
 Offline runtime configuration requires `mode: "offline"` and a `model` path.
 Provide `trainset`, a nonempty `testset` array, or both. Training requires a
-`hyperparameters` object containing all thirteen fields. See
+`hyperparameters` object containing all fourteen fields. See
 [`samples/learner-offline.json`](samples/learner-offline.json) and
 [`samples/learner-online.json`](samples/learner-online.json) for complete
 configuration examples.
@@ -96,6 +96,11 @@ large, the matcher uses a looser all-rows maxima layer when that fits;
 otherwise pruning is disabled. `time_limit_ms` caps each goal-matching solve
 (default 500 ms); a timed-out solve returns its best complete match found so
 far, or no match if it has not found one yet.
+
+`max_derived_concepts_for_matching` limits how many derived-concept indexes
+each matching call processes (default 10000) and must be greater than the goal
+arity. Matching ranks the top goal-arity established indexes by points, puts
+freshly derived indexes next, then ranks the remaining indexes by points.
 
 The offline report includes training results (or `null` for a test-only run)
 and one testing result per usable testset. Accuracy and precision are weighted

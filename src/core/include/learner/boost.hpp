@@ -207,6 +207,8 @@ public:
         //   * goal_concepts is not empty
         //   * bound_table_max_exponent is in [0, 32]
         //   * time_limit_ms > 0
+        //   * max_derived_concepts_for_matching is greater than the goal
+        //     arity (goal_concepts.size())
         //   * max_population    > 0
         //   * min_correct       > 0
         //   * min_samples_leaf  > 0
@@ -244,6 +246,7 @@ public:
         //     "max_retries": ..., "max_similarity": ...,
         //     "test_budgets": [{"complexity": ..., "attempts": ...}, ...],
         //     "bound_table_max_exponent": ..., "time_limit_ms": ...,
+        //     "max_derived_concepts_for_matching": ...,
         //     "goal_concepts": [..., ...]
         //   }
         //
@@ -301,12 +304,13 @@ public:
         //      "test_budgets":      <array | "default">,
         //      "bound_table_max_exponent": <integer | "default">,
         //      "time_limit_ms":    <integer | "default">,
+        //      "max_derived_concepts_for_matching": <integer | "default">,
         //      "goal_concepts":     <array>
         //  }
         //
         // Rules:
         //   * The root must be an object.
-        //   * All thirteen fields are required. Any other field is an error.
+        //   * All fourteen fields are required. Any other field is an error.
         //   * Duplicate fields are NOT checked here. A json object cannot
         //     hold them, so a caller that parses text must check for them.
         //   * "test_budgets" as an array must be non-empty; each element is
@@ -320,6 +324,8 @@ public:
         //   * "time_limit_ms" is an integer in [1, UINT32_MAX]. A matching
         //     call that reaches its deadline returns its best complete
         //     assignment found so far, or no solution if it has none.
+        //   * "max_derived_concepts_for_matching" is a positive integer
+        //     strictly greater than the number of goal concepts.
         //   * "goal_concepts" must be a non-empty array of integers in
         //     [0, UINT32_MAX], checked like the integer fields below. The
         //     string "default" is NOT accepted, neither for the whole field

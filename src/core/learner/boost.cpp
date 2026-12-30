@@ -352,6 +352,10 @@ boost::hyperparams::operator bool() const {
     if (goal_concepts.empty()) {
         return false;
     }
+    if (static_cast<std::size_t>(max_derived_concepts_for_matching) <=
+        goal_concepts.size()) {
+        return false;
+    }
 
     // Exponent zero is valid and permits a one-entry bound table. The
     // nested limits type is the single source of its maximum accepted value.
@@ -404,6 +408,8 @@ nlohmann::json boost::hyperparams::json() {
             {"test_budgets", std::move(budgets)},
             {"bound_table_max_exponent", bound_table_max_exponent},
             {"time_limit_ms", time_limit_ms},
+            {"max_derived_concepts_for_matching",
+             max_derived_concepts_for_matching},
             // A vector of integers converts straight to a JSON array. An
             // empty one is written as [].
             {"goal_concepts", goal_concepts}};
@@ -424,6 +430,7 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
             "min_samples_split", "min_samples_leaf", "max_population",
             "min_correct",      "max_retries",      "max_similarity",
             "test_budgets",     "bound_table_max_exponent", "time_limit_ms",
+            "max_derived_concepts_for_matching",
             "goal_concepts"};
 
         // Reject unknown names, which also catches spelling mistakes.
@@ -484,6 +491,8 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
             }
         }
         integer("time_limit_ms", parsed.time_limit_ms, 1);
+        integer("max_derived_concepts_for_matching",
+                parsed.max_derived_concepts_for_matching, 1);
 
         // The list is handled on its own, because it has a nested format.
         const auto& budgets = required(document, "test_budgets");
@@ -495,6 +504,13 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
         // not asked here.
         parsed.goal_concepts =
             read_goal_concepts(required(document, "goal_concepts"));
+        if (static_cast<std::size_t>(
+                parsed.max_derived_concepts_for_matching) <=
+            parsed.goal_concepts.size()) {
+            throw validation_error(
+                "max_derived_concepts_for_matching: must be greater than "
+                "the goal arity");
+        }
 
         // Every check passed: replace the current settings in one step.
         *this = std::move(parsed);
