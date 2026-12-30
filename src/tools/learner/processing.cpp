@@ -248,6 +248,12 @@ std::string format_report(const learner_type::report* training,
             << number(training->goal_matching_timeouts) << ",\n"
             << "        \"goal_matching_buffer_limit_exceeded\": "
             << number(training->goal_matching_buffer_limit_exceeded) << ",\n"
+            << "        \"total_test_count\": "
+            << number(training->total_test_count) << ",\n"
+            << "        \"total_duplicate_test_count\": "
+            << number(training->total_duplicate_test_count) << ",\n"
+            << "        \"total_failed_test_count\": "
+            << number(training->total_failed_test_count) << ",\n"
             << "        \"metrics\": ";
 
         // No space after these commas: that is what the format shows.

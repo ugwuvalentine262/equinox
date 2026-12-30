@@ -453,8 +453,10 @@ equinox::nodes nodes::learn(report& _report) {
                                    contexts.at(seed_sample));
 
                     // A failed random construction contributes no candidate
-                    // test and does not increase test_count.
+                    // test and does not increase test_count. Keep its own
+                    // counter so failed generation is visible in reports.
                     if (generated.bits == 0 || generated_complexity == 0) {
+                        ++_report.failed_test_count;
                         continue;
                     }
 
@@ -463,6 +465,7 @@ equinox::nodes nodes::learn(report& _report) {
                     // node does not get re-applied to the same samples or
                     // recompute the same branch goal matchings.
                     if (!seen_test_hashes.insert(test_hash(generated)).second) {
+                        ++_report.duplicate_test_count;
                         continue;
                     }
 

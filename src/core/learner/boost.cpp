@@ -602,6 +602,12 @@ equinox::boost boost::learn(report& _report) {
             equinox::learner::tree(dataset_, weights, hyperparams_)
                 .learn(tree_report);
 
+        // Count the tests reported by every tree-learning attempt, including
+        // trees that boosting rejects later in this loop.
+        _report.total_test_count += tree_report.test_count;
+        _report.total_duplicate_test_count += tree_report.duplicate_test_count;
+        _report.total_failed_test_count += tree_report.failed_test_count;
+
         // Keep matching diagnostics for every attempted tree, even when the
         // tree learner failed or boosting later rejects the returned tree.
         _report.goal_matching_timeouts += tree_report.timeouts;

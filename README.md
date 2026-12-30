@@ -105,7 +105,12 @@ freshly derived indexes next, then ranks the remaining indexes by points.
 The offline report includes training results (or `null` for a test-only run)
 and one testing result per usable testset. Accuracy and precision are weighted
 by sample certainty; correct-sample counts are unweighted. An invalid testset
-is omitted and reported as an error.
+is omitted and reported as an error. Training reports include `total_test_count`,
+`total_duplicate_test_count`, and `total_failed_test_count`, summed across
+tree-learning attempts, including attempts whose trees were later rejected.
+Duplicate counts cover repeated non-empty tests at a node (hash collisions
+count as duplicates); failed counts cover attempts that generated no usable
+test.
 
 Online mode subscribes to the configured trainset and shutdown subjects and
 publishes models to its model subject. A trainset message contains a

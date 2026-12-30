@@ -395,6 +395,18 @@ public:
         std::size_t goal_matching_timeouts = 0;
         std::size_t goal_matching_buffer_limit_exceeded = 0;
 
+        // Distinct candidate tests evaluated across all tree-learning
+        // attempts, including trees that boosting later rejects.
+        std::size_t total_test_count = 0;
+
+        // Duplicate non-empty tests encountered across all tree-learning
+        // attempts, including trees that boosting later rejects.
+        std::size_t total_duplicate_test_count = 0;
+
+        // Test-generation attempts that produced no usable test across all
+        // tree-learning attempts, including trees later rejected by boosting.
+        std::size_t total_failed_test_count = 0;
+
         // Number of training samples.
         std::size_t dataset_size = 0;
 
