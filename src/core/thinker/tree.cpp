@@ -25,7 +25,6 @@
 #include <cstddef>    // std::size_t
 #include <cstdint>    // std::uint32_t
 #include <limits>     // std::numeric_limits
-#include <stdexcept>  // std::length_error
 #include <string>     // std::string
 #include <system_error> // std::errc
 #include <utility>    // std::move
@@ -71,24 +70,9 @@ double tree::result::record::true_score() const noexcept {
 // --------------------------------------------------------------------------
 
 tree::result::result(std::uint32_t goal_id,
-                     std::size_t max_tree_prediction,
                      std::size_t max_export_prediction)
     : goal_id_(goal_id),
-      max_export_prediction_(max_export_prediction) {
-    // The histogram is indexed by a tree's distinct-prediction count. A tree
-    // can return anywhere from zero to max_tree_prediction, so the vector
-    // needs max_tree_prediction + 1 slots and starts with every source count
-    // at zero. max_tree_prediction itself is not retained as a separate
-    // member; the vector length carries the upper bound.
-    //
-    // Avoid wrapping max + 1 when a caller supplies SIZE_MAX. No valid vector
-    // length can represent that requested range, so report the impossible
-    // shape explicitly instead of silently creating an empty histogram.
-    if (max_tree_prediction == std::numeric_limits<std::size_t>::max()) {
-        throw std::length_error("max_tree_prediction cannot be SIZE_MAX");
-    }
-    histogram_.assign(max_tree_prediction + 1, 0);
-}
+      max_export_prediction_(max_export_prediction) {}
 
 std::uint32_t tree::result::goal_id() const noexcept {
     // The goal id is fixed when the result is made and is never changed by a
@@ -98,13 +82,12 @@ std::uint32_t tree::result::goal_id() const noexcept {
 }
 
 void tree::result::clear() noexcept {
-    // Clearing removes prediction records and the cached top set, then zeros
-    // the source histogram. Keep the histogram's current length so this
-    // object remains configured for the same per-tree prediction range.
+    // Clearing removes prediction records, the cached top set, and all
+    // observed source counts. The goal id and export limit remain unchanged.
     predictions_.clear();
     tops_.clear();
     top_score_ = 0.0;
-    std::fill(histogram_.begin(), histogram_.end(), 0);
+    histogram_.clear();
 }
 
 tree::result& tree::result::operator+=(const result& other) {
@@ -128,18 +111,10 @@ tree::result& tree::result::operator+=(const result& other) {
         add_(key, value.votes, value.score);
     }
 
-    // A merged result covers every source represented by either histogram.
-    // Different results may have been created with different per-tree limits,
-    // so first extend this histogram to the longer range, then add source
-    // counts at matching prediction-count indexes.
-    if (histogram_.size() < other.histogram_.size()) {
-        // The right-hand result may have used a larger max_tree_prediction.
-        // New buckets represent counts that were not possible in this result
-        // before the merge, and therefore start at zero.
-        histogram_.resize(other.histogram_.size(), 0);
-    }
-    for (std::size_t i = 0; i < other.histogram_.size(); ++i) {
-        histogram_[i] += other.histogram_[i];
+    // The sparse ordered map stores only observed prediction counts. Map
+    // indexing creates a zero-valued bucket when a count first appears.
+    for (const auto& [prediction_count, trees] : other.histogram_) {
+        histogram_[prediction_count] += trees;
     }
     return *this;
 }
@@ -164,7 +139,7 @@ double tree::result::top_score() const noexcept {
 
 std::size_t tree::result::prediction_count() const noexcept {
     // votes count repeated additions, but this API counts distinct tuple
-    // keys, which is also what the per-tree prediction limit measures.
+    // keys, which is what the histogram records for each source.
     return predictions_.size();
 }
 
@@ -288,22 +263,12 @@ bool tree::result::to_json(std::string& out) const {
     // prediction-count order. Its export is complete even when the prediction
     // list above was truncated by max_export_prediction_.
     json += "    \"prediction_histogram\": ";
-    bool has_histogram_entry = false;
-    for (const std::uint32_t count : histogram_) {
-        if (count != 0) {
-            has_histogram_entry = true;
-            break;
-        }
-    }
-    if (!has_histogram_entry) {
+    if (histogram_.empty()) {
         json += "[]\n";
     } else {
         json += "[\n";
         bool first = true;
-        for (std::size_t predictions = 0;
-             predictions < histogram_.size(); ++predictions) {
-            const std::uint32_t trees = histogram_[predictions];
-            if (trees == 0) continue;
+        for (const auto& [predictions, trees] : histogram_) {
             if (!first) json += ",\n";
             first = false;
             json += "        {\"predictions\": " +
@@ -411,17 +376,14 @@ tree::tree(const equinox::tree& model, const hyperparams& settings)
       hyperparams_(settings) {}
 
 tree::output tree::think(const input& state) const {
-    // A result is one source, and its histogram size is based on the maximum
-    // distinct predictions this one tree may contribute. The same limit is
-    // also the export limit: callers of a tree thinker can export every
-    // prediction it produced without another truncation.
-    const std::size_t limit = hyperparams_.max_tree_prediction;
-    output predictions(hyperparams_.goal_id, limit, limit);
+    // A result is one source. SIZE_MAX lets a direct tree result export every
+    // prediction it produces; there is no per-tree prediction cap.
+    output predictions(hyperparams_.goal_id,
+                       std::numeric_limits<std::size_t>::max());
 
-    // A different goal means this model is for another prediction task. A
-    // zero limit means no traversal could contribute. In both cases this
-    // result remains a zero-source result, so do not increment histogram[0].
-    if (tree_.goal_id() != hyperparams_.goal_id || limit == 0) {
+    // A different goal means this model is for another prediction task. The
+    // empty result remains a zero-source result in that case.
+    if (tree_.goal_id() != hyperparams_.goal_id) {
         return predictions;
     }
 
@@ -438,8 +400,8 @@ tree::output tree::think(const input& state) const {
         if (node_result.well_formed && node_result.valid_leaf) {
             // The settings base is passed directly. A boost::hyperparams
             // object derives from tree::hyperparams, which derives from
-            // leafs::hyperparams, so the same filters and limit can be used
-            // without making a temporary settings object.
+            // leafs::hyperparams, so the filters can be used without making
+            // a temporary settings object.
             leafs leaf_reader(
                 tree_.leafs_,
                 static_cast<const leafs::hyperparams&>(hyperparams_));
@@ -456,14 +418,11 @@ tree::output tree::think(const input& state) const {
                 leaf_result.goals.size() % arity == 0;
             if (valid_flat_goals && std::isfinite(score) &&
                 score > 0.0 && score <= 1.0) {
-                // leafs::think applies filters, removes duplicate tuples,
-                // and enforces the configured limit. Turn each flat segment
-                // into a tuple key and add one vote with the leaf's score.
-                // The count check is a defensive second guard around the
-                // histogram's range if the helper ever returns too many.
+                // leafs::think applies filters and removes duplicate tuples.
+                // Turn each flat segment into a tuple key and add one vote
+                // with the leaf's score.
                 for (std::size_t start = 0;
-                     start < leaf_result.goals.size() &&
-                     predictions.prediction_count() < limit;
+                     start < leaf_result.goals.size();
                      start += arity) {
                     result::tuple tuple;
                     tuple.values.assign(
@@ -481,10 +440,7 @@ tree::output tree::think(const input& state) const {
     // malformed node stream, invalid leaf, or leaf with no candidates all
     // increment bucket zero. A nonempty prediction set increments its bucket
     // by distinct tuple count, not by votes or flattened constant count.
-    const std::size_t produced = predictions.prediction_count();
-    if (produced < predictions.histogram_.size()) {
-        ++predictions.histogram_[produced];
-    }
+    ++predictions.histogram_[predictions.prediction_count()];
     return predictions;
 }
 

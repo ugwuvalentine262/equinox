@@ -74,19 +74,9 @@ public:
     // from it. Its defaults and member initializers make ordinary default
     // construction ready to use.
     struct hyperparams {
-        // Defaults for numeric settings. This is the single definition of
-        // the default per-tree prediction limit.
-        struct defaults {
-            static constexpr std::size_t max_tree_prediction = 50;
-        };
-
         // Which generated tuples are kept. The default is one empty
         // permitting pattern, represented by {{}}; it accepts every tuple.
         thinker::filters filters{{}};
-
-        // Maximum number of distinct accepted tuples returned for one tree.
-        // Zero is valid and returns no tuples.
-        std::size_t max_tree_prediction = defaults::max_tree_prediction;
 
     };
 
@@ -121,7 +111,8 @@ public:
     // these per-position vectors produces candidate tuples. Enumerate in
     // deterministic lexicographic order. Each complete tuple is checked
     // against settings_.filters before it is appended to the flat vector;
-    // stop as soon as settings_.max_tree_prediction tuples have been added.
+    // continue until every candidate tuple has been considered; there is no
+    // per-tree prediction-count limit.
     //
     // Base concepts are read from input_state; derived concepts are read from
     // node_result. If node_result is malformed, names an invalid leaf, or any

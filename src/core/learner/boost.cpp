@@ -581,8 +581,8 @@ equinox::boost boost::learn(report& _report) {
     // Rejections in a row, NOT in total.
     std::uint32_t retries = 0;
 
-    // Use the leaf defaults for filters and the per-tree prediction limit,
-    // while setting the goal id to the dataset being evaluated.
+    // Use the leaf defaults for filters while setting the goal id to the
+    // dataset being evaluated.
     equinox::thinker::tree::hyperparams prediction_settings;
     prediction_settings.goal_id = dataset_.goal_id();
 

@@ -39,8 +39,6 @@ namespace {
 //
 // This file does NOT check the contents of either member itself. Each one is
 // handed to the class that owns its format, so the rules live in one place.
-// That includes the upper limit on "max_tree_prediction" (10000), which
-// hyperparams::load() enforces.
 
 // One state message after it has been checked and converted.
 struct request {
@@ -162,7 +160,7 @@ bool process_state(const std::string& payload, const equinox::boost& model,
         // compile.)
         const equinox::thinker::boost thinker(model, decoded.settings);
 
-        // The slow step. The goal id, the filters and both limits all come
+        // The slow step. The goal id, filters, and export limit all come
         // from the settings above. Once started it cannot be stopped.
         const equinox::thinker::tree::result prediction = thinker.think(decoded.facts);
 

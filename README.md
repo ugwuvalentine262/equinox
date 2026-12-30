@@ -120,8 +120,8 @@ prediction JSON. A state request has `hyperparameters` and `state` members.
 See [`samples/thinker.json`](samples/thinker.json) for a complete example.
 
 Thinker hyperparameter fields are optional. `goal_id` selects matching trees;
-`max_tree_prediction` limits accepted tuples from each tree (range 0 to 10,000);
-`max_total_prediction` limits exported predictions. Filters are partial tuple
+`max_total_prediction` limits exported predictions. Trees return every
+accepted tuple from their reached leaf. Filters are partial tuple
 patterns: at least one permitting pattern must match, and any matching reject
 pattern excludes the tuple. An empty permitting pattern matches every tuple.
 

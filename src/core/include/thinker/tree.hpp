@@ -57,9 +57,9 @@ public:
     // The hyperparameters of a tree thinker: the settings that control what
     // think() predicts.
     //
-    // It inherits the leaf prediction settings and their defaults. This
-    // struct adds only goal_id and its default. It can be default-constructed
-    // directly or used as the base of thinker::boost::hyperparams.
+    // It inherits the leaf filters. This struct adds goal_id and its default.
+    // It can be default-constructed directly or used as the base of
+    // thinker::boost::hyperparams.
     //
     // NONE of the members is const. They can be changed after construction,
     // and whole objects can be copy- and move-assigned.
@@ -75,10 +75,9 @@ public:
     // Nothing here is validated. (Loading from JSON is done by
     // thinker::boost::hyperparams.)
     struct hyperparams : leafs::hyperparams {
-        // Inherits max_tree_prediction's default from leafs. This is the
-        // single place where the tree-specific goal id default is written;
-        // boost::hyperparams::defaults inherits both values from here.
-        struct defaults : leafs::hyperparams::defaults {
+        // This is the single place where the tree-specific goal id default is
+        // written; boost::hyperparams::defaults inherits it from here.
+        struct defaults {
             // The goal id used when the caller sets none. 0 is also a legal
             // id, so it does not mean "unset".
             static constexpr std::uint32_t goal_id = 0;
@@ -121,14 +120,13 @@ public:
     //
     //          prediction count  ->  number of trees with that count
     //
-    //  It is a std::vector<std::uint32_t> indexed by prediction count. Entry
-    //  n is the number of trees (thinker outputs, called SOURCES) that
-    //  produced exactly n predictions. A result returned by think() is ONE
-    //  source; a result built by hand has none (all entries 0). Its length
-    //  is max_tree_prediction + 1, because a tree produces between 0 and max
-    //  prediction predictions. max_tree_prediction is NOT stored: it only
-    //  sets the length of the histogram when the result is made. Merging
-    //  results adds their histograms (see operator+=).
+    //  It is a std::map<std::size_t, std::uint32_t>: key n is the number of
+    //  distinct predictions and its value is the number of trees (thinker
+    //  outputs, called SOURCES) that produced exactly n predictions. A result
+    //  returned by think() is ONE source; a result built by hand has none.
+    //  Only observed prediction counts are stored. The ordered map keeps
+    //  histogram JSON in ascending prediction-count order without allocating
+    //  buckets for every possible count. Merging adds matching count entries.
     //
     //  ALL DATA MEMBERS ARE PRIVATE. The outside world works only through
     //  the member functions below.
@@ -190,17 +188,6 @@ public:
         //       which results may be merged (see operator+=). All 32-bit
         //       values are legal ids. It has no default.
         //
-        //   max_tree_prediction        (default 0)
-        //       The most predictions ONE TREE can produce. It only sets the
-        //       length of the histogram, which is made with
-        //       max_tree_prediction + 1 entries (0 to max_tree_prediction,
-        //       see the overview), all 0. It is NOT stored and NOT checked.
-        //       It does NOT limit how many predictions the result can hold.
-        //       With 0 the histogram has its single entry 0; merging a
-        //       result with a longer histogram extends it (see operator+=).
-        //       SIZE_MAX cannot be incremented to form the required length;
-        //       the constructor throws std::length_error for that value.
-        //
         //   max_export_prediction      (default 0)
         //       The most predictions to_json() WRITES. It is STORED (in
         //       max_export_prediction_) and not checked. It only limits the
@@ -209,18 +196,16 @@ public:
         //       "predictions" list. Give a value if you want predictions in
         //       the JSON. Merging does not change it (see operator+=).
         //
-        // A new result has no predictions, no tops and no sources (every
-        // histogram entry is 0).
+        // A new result has no predictions, no tops and no sources (the
+        // histogram is empty).
         //
         // Neither stored value is constant: they change when another result is
         // assigned to this one (`a = b;` makes `a` a copy of `b`). There is
         // no setter. `explicit` so that an integer or a braced list of
         // integers is never silently turned into a result.
         //
-        // May throw std::bad_alloc (the histogram is allocated), or
-        // std::length_error when max_tree_prediction is SIZE_MAX.
+        // May throw std::bad_alloc.
         explicit result(std::uint32_t goal_id,
-                        std::size_t max_tree_prediction = 0,
                         std::size_t max_export_prediction = 0);
 
         // -----------------------------------------------------------------
@@ -235,9 +220,8 @@ public:
         // -----------------------------------------------------------------
 
         // Removes every prediction (and therefore every top) and forgets the
-        // sources: every histogram entry is set to 0. The goal id and the
-        // LENGTH of the histogram are KEPT: a cleared result is an empty result for the
-        // SAME goal and the SAME max prediction, ready to be filled again.
+        // sources: the histogram is cleared. The goal id and export limit are
+        // kept, so the result can be filled again.
         void clear() noexcept;
 
         // Merges `other` into this result and returns *this (so calls can
@@ -256,9 +240,8 @@ public:
         //  * The tops are kept up to date by add_() (see there). Because a
         //    true score is an average, it can go DOWN when a merge adds a
         //    lower score, so the best true score is not monotonic.
-        //  * The HISTOGRAMS are merged too: if `other`'s histogram is longer
-        //    than this one's, this one is first extended with zeros to the
-        //    same length; then the entries are ADDED one by one, so the
+        //  * The HISTOGRAMS are merged too: matching prediction-count entries
+        //    are ADDED, and counts seen only in `other` are inserted, so the
         //    histogram covers ALL the sources of both. The histogram of
         //    `other` is not changed. (A trailing
         //    overflow of an entry past 2^32 - 1 is not handled.)
@@ -454,15 +437,11 @@ public:
         // every tuple in tops_). 0.0 while the result is empty.
         double top_score_ = 0.0;
 
-        // The histogram described in the overview: entry n is the number of
-        // sources that produced n predictions. Its length is set by the
-        // constructor (max_tree_prediction + 1) and can only grow, in
-        // operator+=. think() records itself as ONE source when it finishes
-        // (it can write this because it is a friend): it increments entry
-        // prediction_count(), which is always inside the histogram because
-        // think() never produces more than max_tree_prediction predictions.
-        // clear() sets every entry to 0.
-        std::vector<std::uint32_t> histogram_;
+        // Sparse histogram described in the overview. think() records itself
+        // as ONE source when it finishes (it can write this because it is a
+        // friend), incrementing the entry for prediction_count(). clear()
+        // removes all observed counts.
+        std::map<std::size_t, std::uint32_t> histogram_;
     };
 
     // The output of a thinker is a result. (Declared here, after `result`,
@@ -505,19 +484,15 @@ public:
     // ---------------------------------------------------------------------
 
     // Predicts the goal tuples for `state`, using the settings given to the
-    // constructor: hyperparams_.filters and
-    // hyperparams_.max_tree_prediction (called `limit` below).
-    //   1. Make result(hyperparams_.goal_id, limit, limit), so that
+    // constructor: hyperparams_.filters.
+    //   1. Make result(hyperparams_.goal_id, SIZE_MAX), so that
     //      to_json() writes every prediction of a tree result.
     //      Then CHECK THE GOAL ID: hyperparams_.goal_id must match
     //      tree_.goal_id(), the goal of the tree model. If they differ,
     //      return that empty result at once: the tree is not evaluated, no
     //      source is recorded in the histogram (step 6 does not apply) and
     //      nothing is thrown.
-    //   2. If limit is 0, return that empty result at once: the tree is not
-    //      evaluated, NO source is recorded in the histogram (step 6 does
-    //      not apply) and nothing is thrown. This matches the boost
-    //      thinker. An empty tree also returns the result with no
+    //   2. Evaluate the tree. An empty tree returns the result with no
     //      predictions, but still goes through step 6.
     //   3. Construct thinker::nodes with tree_.nodes_ and ask it to think on
     //      state. If its result is malformed or does not name a valid leaf,
@@ -528,13 +503,12 @@ public:
     //      arity; each consecutive arity-sized segment is one tuple. Add
     //      each tuple with add_(tuple, 1, leaf_result.score). A tuple is
     //      added at most once by this leaf.
-    //   5. The leaf thinker applies filters and stops after at most
-    //      max_tree_prediction distinct accepted tuples. Enumeration order
-    //      is deterministic.
-    //   6. Before returning (also when empty, except for the limit of 0
-    //      in step 2), increment the histogram entry prediction_count()
+    //   5. The leaf thinker applies filters and returns every distinct
+    //      accepted tuple in deterministic enumeration order.
+    //   6. Before returning (also when empty), increment the histogram entry
+    //      prediction_count()
     //      by 1 (this result is ONE source).
-    // May throw std::bad_alloc. A limit of 0 is NOT an error.
+    // May throw std::bad_alloc.
     output think(const input& state) const;
 
 private:

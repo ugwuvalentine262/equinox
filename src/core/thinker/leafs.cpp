@@ -21,9 +21,9 @@
 // Once every argument position has a nonempty value set, the valid goal
 // tuples are the Cartesian product of those sets. This implementation walks
 // that product in deterministic lexicographic order. Each complete tuple is
-// checked against the filters before being appended to result.goals. The
-// prediction limit counts accepted tuples, not rejected candidates and not
-// individual constants in the flat vector. As a result, goals always ends
+// checked against the filters before being appended to result.goals. Every
+// accepted tuple is returned; rejected candidates do not appear, and the
+// flat vector stores constants. As a result, goals always ends
 // at a tuple boundary: its length is a multiple of arity.
 //
 // Node traversal and test evaluation happen elsewhere, in thinker::nodes.
@@ -218,13 +218,6 @@ leafs::result leafs::think(const equinox::state& input_state,
     const double leaf_score = model_.scores_[leaf_index];
     answer.score = leaf_score;
 
-    // A zero cap is valid. The leaf and its score have been resolved, but no
-    // candidate needs to be generated or tested. The cap counts tuples, so
-    // zero means the flat vector remains empty.
-    if (settings_.max_tree_prediction == 0) {
-        return answer;
-    }
-
     // ----------------------------------------------------------------------
     // Build one candidate-value set for every goal position
     // ----------------------------------------------------------------------
@@ -303,8 +296,8 @@ leafs::result leafs::think(const equinox::state& input_state,
     // state::intersect. The odometer therefore visits each tuple exactly
     // once, in lexicographic order. The full product is never materialized;
     // one scratch tuple is built at a time. Filters are evaluated on that
-    // complete tuple before it is appended. Rejected candidates do not use
-    // up the prediction limit.
+    // complete tuple before it is appended. Rejected candidates are not
+    // included in the returned vector.
     std::vector<std::size_t> positions(arity, 0);
     std::vector<std::uint32_t> tuple(arity);
     for (;;) {
@@ -321,21 +314,13 @@ leafs::result leafs::think(const equinox::state& input_state,
             // at a tuple boundary.
             answer.goals.insert(answer.goals.end(), tuple.begin(), tuple.end());
 
-            // Divide by arity to count tuples rather than constants. Since
-            // each accepted tuple appended exactly `arity` entries, this is
-            // an integer tuple count. Stop immediately at the configured cap
-            // so no later candidates are processed or returned.
-            if (answer.goals.size() / arity >= settings_.max_tree_prediction) {
-                break;
-            }
         }
 
         // Advance the odometer from right to left. Incrementing the final
         // coordinate moves to the next value for the final goal argument.
         // When that vector is exhausted, reset its coordinate and carry into
         // the previous one. The first argument changes slowest, giving the
-        // conventional lexicographic product order and a reproducible capped
-        // prefix.
+        // conventional lexicographic product order.
         std::size_t position = arity;
         while (position > 0) {
             --position;
@@ -354,7 +339,7 @@ leafs::result leafs::think(const equinox::state& input_state,
     }
 
     // The vector now contains only complete tuples that passed the filters,
-    // laid out in arity-sized slices and capped at the configured maximum.
+    // laid out in arity-sized slices, with every accepted candidate included.
     // The score is the reached leaf's stored score because every position
     // had a usable binding; earlier validation paths return an empty,
     // zero-score result.

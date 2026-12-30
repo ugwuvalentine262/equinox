@@ -222,18 +222,15 @@ MESSAGES (payload = the reassembled bytes)
                                 "filters": [{"bindings":
                                     [{"index": 0, "constant": 5}],
                                     "reject": false}],
-                                "max_tree_prediction": 50,
                                 "max_total_prediction": 10,
                                 "goal_id": 7},
                               "state": {"concepts": [[10, 1]], "roles": []}}
       state                     the facts to predict from.
       hyperparameters           the settings; every key inside is optional,
                                 unknown keys are refused, and each number is
-                                a whole number from 0 to 4294967295, except
-                                max_tree_prediction (0 to 10000).
+                                a whole number from 0 to 4294967295.
         filters                 at least one pattern; default: one empty
                                 pattern, which accepts everything.
-        max_tree_prediction     limit per tree, 0 to 10000; default 50.
         max_total_prediction    most predictions listed; default 50.
         goal_id                 selects the trees used; default 0.
                              A repeated key in any object rejects the state message.

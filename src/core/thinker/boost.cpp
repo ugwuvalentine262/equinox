@@ -109,44 +109,6 @@ std::uint32_t read_uint32(const json& value, const std::string& where) {
     return value.get<std::uint32_t>();
 }
 
-// The value of "max_tree_prediction": an integer from 0 to
-// boost::hyperparams::limits::max_tree_prediction (10000, itself allowed).
-//
-// It does not use read_uint32(), so that every bad value, however large, is
-// reported with the range that really applies to this key. A value above the
-// limit is refused, never clamped.
-std::size_t read_max_tree_prediction(const json& value) {
-    // Held as a 64-bit number, so the comparison below happens BEFORE any
-    // narrowing and no large value can be truncated into range.
-    constexpr std::uint64_t largest =
-        boost::hyperparams::limits::max_tree_prediction;
-
-    // The same test as in read_uint32(): an unsigned number, or a signed one
-    // that is not negative. Booleans, strings and fractions fail it.
-    const bool non_negative_integer =
-        value.is_number_unsigned() ||
-        (value.is_number_integer() && value.get<std::int64_t>() >= 0);
-
-    // Not a whole number at all. The value is not printed, because it could be
-    // a very long string or array.
-    if (!non_negative_integer) {
-        throw validation_error(
-            "\"max_tree_prediction\" must be a whole number from 0 to " +
-            std::to_string(largest));
-    }
-
-    // A whole number, but too large: say which number was received.
-    const std::uint64_t number = value.get<std::uint64_t>();
-    if (number > largest) {
-        throw validation_error(
-            "\"max_tree_prediction\" is " + std::to_string(number) +
-            "; it must be a whole number from 0 to " +
-            std::to_string(largest));
-    }
-    // Safe to convert: the range was checked above.
-    return static_cast<std::size_t>(number);
-}
-
 // {"index": i, "constant": c}, both required.
 binding read_binding(const json& value, const std::string& where) {
     // Refuses a non-object and any third key.
@@ -268,20 +230,13 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
         // Done after the filters, so that bad filters are reset even when the
         // document also has a misspelt key.
         check_object(document,
-                     {"filters", "max_tree_prediction",
-                      "max_total_prediction", "goal_id"},
+                     {"filters", "max_total_prediction", "goal_id"},
                      "the document");
 
         // ---- The numbers ----
         // Each number follows the same pattern: start at the default, overwrite it
         // if the key is present. A bad value throws, and then NO member has been
         // assigned yet.
-        std::size_t new_max_tree = defaults::max_tree_prediction;
-        if (document.contains("max_tree_prediction")) {
-            // Has its own upper limit; see the helper above.
-            new_max_tree = read_max_tree_prediction(
-                document.at("max_tree_prediction"));
-        }
         std::size_t new_max_total = defaults::max_total_prediction;
         if (document.contains("max_total_prediction")) {
             new_max_total = read_uint32(document.at("max_total_prediction"),
@@ -296,7 +251,6 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
         // Nothing below can throw a validation_error, so the object is never left
         // partly loaded. The set is moved, not copied.
         filters = std::move(new_filters);
-        max_tree_prediction = new_max_tree;
         max_total_prediction = new_max_total;
         goal_id = new_goal_id;
         return true;
@@ -311,20 +265,14 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
 // ----------------------------------------------------------------------------
 // Constructors
 //
-// The model is kept by reference. The settings are moved into the thinker and
-// are not checked.
+// The model and settings are both kept by reference, matching the public
+// interface. Their owners must keep them alive for the thinker's lifetime.
 // ----------------------------------------------------------------------------
-// Main constructor. `settings` was passed by value, so it can be moved into
-// the member. Members are initialised in the order they are declared.
-boost::boost(const equinox::boost& model, hyperparams settings)
+// Bind the two references in declaration order. No model or settings copy is
+// made, and no validation is performed here.
+boost::boost(const equinox::boost& model, const hyperparams& settings)
     : model_(model),
-      hyperparams_(std::move(settings))
-{
-}
-
-// Default settings: delegate, so the initialisation is written only once.
-boost::boost(const equinox::boost& model)
-    : boost(model, hyperparams{})
+      hyperparams_(settings)
 {
 }
 
@@ -338,21 +286,13 @@ boost::boost(const equinox::boost& model)
 // function's name, where the class's own names are not yet visible.
 // ----------------------------------------------------------------------------
 boost::output boost::think(const input& state) const {
-    const std::size_t limit = hyperparams_.max_tree_prediction;  // per tree
-
     // ---- Step 1: the accumulator ----
-    // `limit` sizes its histogram. max_total_prediction only limits what
-    // to_json() writes; merging keeps that value.
-    output total(hyperparams_.goal_id, limit,
+    // max_total_prediction only limits what to_json() writes; merging keeps
+    // that value. The histogram is sparse and needs no capacity argument.
+    output total(hyperparams_.goal_id,
                  hyperparams_.max_total_prediction);
 
-    // ---- Step 2: a limit of 0 ----
-    // No tree could add anything, so skip the work of visiting them.
-    if (limit == 0) {
-        return total;
-    }
-
-    // ---- Step 3: the trees, in ensemble order ----
+    // ---- Step 2: the trees, in ensemble order ----
     // The fixed order makes the floating-point sums reproducible to the bit.
     for (const auto& member : model_.ensemble_) {
         // An invalid (empty) tree has nothing to say. Tested first, because an
