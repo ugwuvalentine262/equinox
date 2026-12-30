@@ -1,8 +1,12 @@
 # Equinox
 
-Equinox is a C++20 system for learning decision-tree ensembles and using them
-to predict numeric goal tuples from numeric facts. The repository contains a
-core library, an offline/online learner program, and an online NATS prediction
+Equinox is a C++20 logic-learning system. It learns decision-tree ensembles
+from concept facts and role relationships, then uses them to predict goal
+tuples. Concepts, roles, and goals are represented symbolically by the
+algorithm, while predicate and constant identifiers are numeric in the data.
+JSON carries those facts and datasets in a flexible format; it is the input
+representation, not the logic Equinox learns. The repository contains a core
+library, an offline/online learner program, and an online NATS prediction
 service.
 
 ## What is in the repository
