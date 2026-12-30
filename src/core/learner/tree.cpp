@@ -63,7 +63,7 @@ equinox::tree tree::learn(report& _report) const {
         // node learner cannot reset or overwrite the leaf report accumulated by
         // direct calls into leaf_helper during terminal-node handling.
         nodes node_helper(
-            dataset_, weights_, hyperparams_.goal_concepts,
+            dataset_, weights_,
             static_cast<const nodes::hyperparams&>(hyperparams_),
             leaf_helper);
         equinox::nodes learned_nodes =

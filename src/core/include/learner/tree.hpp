@@ -136,9 +136,10 @@ public:
     //      hyperparams_.goal_concepts. Construct a learner::leafs helper
     //      bound to dataset_, weights_, hyperparams_ and
     //      static_cast<leafs::report&>(_report), plus the destination model.
-    //   3. Construct learner::nodes with dataset_, weights_,
-    //      hyperparams_.goal_concepts, the nodes::hyperparams base, and a
-    //      reference to the leaf helper. For each terminal branch, the nodes
+    //   3. Construct learner::nodes with dataset_, weights_, the
+    //      nodes::hyperparams base, and a reference to the leaf helper. The
+    //      nodes learner reads goal_concepts from that helper when building
+    //      objective matrices. For each terminal branch, the nodes
     //      learner calls leaf_helper.add_leaf(contexts, matching), passing
     //      the contexts and objective result inherited from the branch
     //      search. It returns that optional index to the node learner, which

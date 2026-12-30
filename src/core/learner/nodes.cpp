@@ -225,12 +225,10 @@ std::uint32_t choose_sample(const sample_indexes& samples) {
 
 nodes::nodes(const equinox::dataset& data,
              const weights& sample_weights,
-             const equinox::goal_concept_vector& goal_concepts,
              const hyperparams& params,
              leafs& leaf_learner)
     : data_(data),
       weights_(sample_weights),
-      goal_concepts_(goal_concepts),
       hyperparams_(params),
       leaf_learner_(leaf_learner) {}
 
@@ -309,7 +307,8 @@ equinox::nodes nodes::learn(report& _report) {
                     ++_report.test_count;
 
                     if (!evaluate_candidate(candidate, samples, contexts,
-                                            data_, goal_concepts_,
+                                            data_,
+                                            leaf_learner_.hyperparams_.goal_concepts,
                                             weights_,
                                             hyperparams_.min_samples_leaf)) {
                         continue;

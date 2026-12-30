@@ -124,6 +124,12 @@ public:
         const objective::result& matching);
 
 private:
+    // nodes already owns a reference to this learner so it can delegate
+    // terminal leaves directly. Friendship lets it read the goal-concept
+    // configuration needed to build objective matrices, avoiding a second
+    // copy or parallel reference in the nodes learner.
+    friend class nodes;
+
     // The training samples. Not owned.
     const equinox::dataset& data_;
 
