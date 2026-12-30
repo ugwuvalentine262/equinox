@@ -380,7 +380,9 @@ public:
         // One entry per stage, in training order.
         std::vector<metric> metrics;
 
-        // One entry per tree in the ensemble, in training order.
+        // One entry per tree in the ensemble, in training order. Boosting
+        // uses each accepted tree's correct-sample indexes for similarity,
+        // then clears those indexes before storing the tree report here.
         std::vector<equinox::learner::tree::report> tree_reports;
     };
 
@@ -485,16 +487,18 @@ public:
     //           temporary arguments.
     //        b. If !model, stop; do not add it.
     //        c. If tree_report.correct_count < hyperparams_.min_correct, or
-    //           the similarity (see hyperparams::max_similarity) of
-    //           tree_report to any report in _report.tree_reports is
+    //           the similarity (see hyperparams::max_similarity) between its
+    //           correctly_predicted_samples and any accepted tree's saved
+    //           correct-sample index set is
     //           > hyperparams_.max_similarity,
     //           reject the tree: add neither it nor its report, and
     //           increment _report.rejections. Then, if retries equals
     //           hyperparams_.max_retries, stop. Otherwise increment retries
     //           and go back to step a with the SAME weights.
     //           Otherwise the tree is accepted: set retries to 0.
-    //        d. Move the tree into the model's `ensemble_` (push_back) and
-    //           store tree_report.
+    //        d. Move the candidate's correct-sample indexes to private
+    //           similarity history, clear them from tree_report, then move
+    //           the tree into the model's `ensemble_` and store tree_report.
     //        e. Evaluate the WHOLE ensemble on the training set and record
     //           the accuracy, precision and correct count for this stage (see
     //           EVALUATING THE ENSEMBLE).

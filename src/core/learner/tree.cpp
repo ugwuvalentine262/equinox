@@ -8,6 +8,7 @@
 // whole tree.
 // ============================================================================
 
+#include <algorithm>   // std::sort
 #include <exception>   // std::exception
 #include <iostream>    // std::clog
 #include <utility>     // std::move
@@ -33,8 +34,11 @@ tree::tree(const equinox::dataset& data,
 // Report ownership is split by the helper APIs: nodes::learn updates only
 // the nodes::report base, while learner::leafs holds a reference to the
 // leafs::report base and updates that report only after successfully adding a
-// valid leaf. The leaf report contains only counts; boosting evaluates
-// predictions separately when it needs ensemble accuracy or precision.
+// valid leaf. The leaf report also collects the sample indexes in each
+// valid leaf's goal-matching intersection. Those per-leaf ranges are appended
+// in terminal-node visitation order, so this function sorts the combined
+// list once after node learning. Boosting uses that list for tree similarity
+// without running a separate prediction pass for each standalone tree.
 equinox::tree tree::learn(report& _report) const {
     try {
         // A report supplied for reuse must not retain counts from an earlier
@@ -68,6 +72,13 @@ equinox::tree tree::learn(report& _report) const {
             leaf_helper);
         equinox::nodes learned_nodes =
             node_helper.learn(static_cast<nodes::report&>(_report));
+
+        // Each valid leaf contributes a sorted common-sample set, and a
+        // sample reaches only one terminal leaf. Appending these sets during
+        // recursive traversal does not make their combined order global, so
+        // sort once here for the boost learner's linear similarity scans.
+        std::sort(_report.correctly_predicted_samples.begin(),
+                  _report.correctly_predicted_samples.end());
 
         // The model constructor performs the model's semantic validation and
         // leaves an empty model on failure. In that case its report must also be

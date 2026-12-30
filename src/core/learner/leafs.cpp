@@ -175,13 +175,28 @@ std::optional<std::uint32_t> leafs::add_leaf(
         std::numeric_limits<std::size_t>::max() - report_.correct_count) {
         return std::nullopt;
     }
+    if (matching.common_elements.size() >
+        std::numeric_limits<std::size_t>::max() -
+            report_.correctly_predicted_samples.size()) {
+        return std::nullopt;
+    }
+
+    // Reserve the report's sample-index storage before mutating the model.
+    // After this succeeds, appending the uint32 indexes below cannot allocate,
+    // so a successfully appended model leaf and its report stay in sync.
+    report_.correctly_predicted_samples.reserve(
+        report_.correctly_predicted_samples.size() +
+        matching.common_elements.size());
 
     // add_ is the only operation that mutates the model. It may allocate and
     // throw; in that case no report value has changed. Once it returns, the
-    // corresponding leaf index and both report increments are committed.
+    // corresponding leaf index, counters, and sample indexes are committed.
     destination_.add_(bindings, leaf_score);
     ++report_.leaf_count;
     report_.correct_count += matching.common_elements.size();
+    for (const goal_matching::element& common : matching.common_elements) {
+        report_.correctly_predicted_samples.push_back(common.sample);
+    }
     return leaf_index;
 }
 

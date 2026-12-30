@@ -277,26 +277,6 @@ bool too_similar(
         });
 }
 
-// Returns the dataset indexes that one standalone tree predicts correctly.
-// Tree reports intentionally contain only counts, so boosting computes the
-// sample set needed for similarity from the model's actual predictions rather
-// than storing that set in the public report. The index order is ascending
-// because the dataset is visited from zero upward, as required by similarity.
-equinox::learner::sample_indexes correctly_predicted_samples(
-    const equinox::dataset& data,
-    const equinox::tree& model,
-    const equinox::thinker::tree::hyperparams& settings) {
-    const equinox::thinker::tree predictor(model, settings);
-    equinox::learner::sample_indexes result;
-    result.reserve(data.size());
-    for (std::size_t i = 0; i < data.size(); ++i) {
-        if (predictor.think(data[i].state).is_top({data[i].goal})) {
-            result.push_back(static_cast<std::uint32_t>(i));
-        }
-    }
-    return result;
-}
-
 // ----------------------------------------------------------------------------
 // sample_weights
 //
@@ -564,9 +544,10 @@ equinox::boost boost::learn(report& _report) {
     equinox::thinker::tree::hyperparams prediction_settings;
     prediction_settings.goal_id = dataset_.goal_id();
 
-    // Similarity needs the indexes each standalone tree gets right. Keep
-    // those working sets private to boosting; the public tree reports retain
-    // only their documented leaf and correct counts.
+    // Similarity needs the indexes each standalone tree gets right. The tree
+    // learner collects these directly from valid leaves; keep the accepted
+    // sets here so each report stored in the boost report can release its
+    // temporary index vector after the similarity check.
     std::vector<equinox::learner::sample_indexes> accepted_correct_samples;
 
     // Only accepted trees count towards max_population.
@@ -585,10 +566,12 @@ equinox::boost boost::learn(report& _report) {
             break;
         }
 
-        // Compute this before acceptance because the same set is used both
-        // for duplicate-tree rejection and, if accepted, later comparisons.
-        const equinox::learner::sample_indexes stage_correct_samples =
-            correctly_predicted_samples(dataset_, stage, prediction_settings);
+        // The tree learner has already collected and sorted the indexes from
+        // valid leaf matching sets. The same data drives the minimum-correct
+        // count and duplicate-tree similarity checks; no separate inference
+        // pass over every training sample is needed for this standalone tree.
+        const equinox::learner::sample_indexes& stage_correct_samples =
+            tree_report.correctly_predicted_samples;
 
         // 5c. A tree that gets too few samples right, or that gets mostly
         // the same samples right as an accepted tree, is rejected.
@@ -608,10 +591,17 @@ equinox::boost boost::learn(report& _report) {
         // The tree is accepted, so the run of rejections is over.
         retries = 0;
 
-        // 5d. Keep the tree and its report. Both lists grow together.
+        // 5d. Keep the tree and its report. Transfer the sample indexes into
+        // the private similarity history first; they are no longer needed in
+        // the public per-tree report, so release that report vector before
+        // storing it. The boost report therefore retains counts but not a
+        // second copy of each tree's sample-index set.
+        accepted_correct_samples.push_back(
+            std::move(tree_report.correctly_predicted_samples));
+        equinox::learner::sample_indexes{}.swap(
+            tree_report.correctly_predicted_samples);
         model.ensemble_.push_back(std::move(stage));
         _report.tree_reports.push_back(std::move(tree_report));
-        accepted_correct_samples.push_back(stage_correct_samples);
 
         // 5e. Evaluate the whole ensemble.
 

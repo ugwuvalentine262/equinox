@@ -71,6 +71,11 @@ public:
         // tree's valid leaves. A sample reaches exactly one terminal branch,
         // so the matching common sets from different leaves cannot overlap.
         std::size_t correct_count = 0;
+
+        // Dataset indexes of those correctly predicted samples. Each valid
+        // leaf appends its common sample indexes; the tree learner sorts this
+        // vector after all terminal leaves have been processed.
+        sample_indexes correctly_predicted_samples;
     };
 
     // Binds the learner to its inputs. Nothing is copied, read or checked,
@@ -116,9 +121,10 @@ public:
     // matching.common_elements is non-empty. Otherwise return nullopt without
     // modifying the destination or report. For a valid binding, the stored
     // leaf score is the arithmetic mean of dataset certainties for the sample
-    // indexes in matching.common_elements. The correct_count increases by
-    // the number of those distinct samples, and leaf_count increases by one.
-    // These report changes happen only after the model leaf is appended.
+    // indexes in matching.common_elements. The correct_count and
+    // correctly_predicted_samples are updated with those distinct samples,
+    // and leaf_count increases by one. These report changes happen only after
+    // the model leaf is appended.
     std::optional<std::uint32_t> add_leaf(
         const std::vector<context>& contexts,
         const goal_matching::result& matching);

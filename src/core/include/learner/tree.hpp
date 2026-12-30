@@ -74,7 +74,9 @@ public:
     // ---------------------------------------------------------------------
 
     // A summary of a tree and of how it classifies the dataset. It has no
-    // members of its own: see nodes::report and leafs::report.
+    // members of its own: see nodes::report and leafs::report. During tree
+    // learning, the leaf report also carries the sorted dataset indexes that
+    // the valid leaves predict correctly.
     struct report : nodes::report, leafs::report {};
 
     // ---------------------------------------------------------------------
