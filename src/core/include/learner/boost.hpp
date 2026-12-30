@@ -92,11 +92,11 @@ public:
     //  hyperparams
     //
     //  Plain, mutable, default-constructible settings. It is derived from
-    //  equinox::learner::tree::hyperparams, which provides test_budgets,
-    //  min_samples_split, min_samples_leaf (see nodes.hpp) and goal_concepts
-    //  (see tree.hpp), with their defaults and the types test_budget and
-    //  test_budget_list. Changing members may make them invalid; validity is
-    //  queried with `operator bool`.
+    //  equinox::learner::tree::hyperparams, which provides goal-matching
+    //  settings, test_budgets, min_samples_split, min_samples_leaf (see
+    //  nodes.hpp) and goal_concepts (see tree.hpp), with their defaults and
+    //  the types test_budget and test_budget_list. Changing members may make
+    //  them invalid; validity is queried with `operator bool`.
     // ========================================================================
     struct hyperparams : equinox::learner::tree::hyperparams {
 
@@ -205,6 +205,8 @@ public:
         //   * test_budgets is not empty, and every entry has
         //     complexity > 0 and attempts > 0
         //   * goal_concepts is not empty
+        //   * bound_table_max_exponent is in [0, 32]
+        //   * time_limit_ms > 0
         //   * max_population    > 0
         //   * min_correct       > 0
         //   * min_samples_leaf  > 0
@@ -241,6 +243,7 @@ public:
         //     "max_population": ..., "min_correct": ...,
         //     "max_retries": ..., "max_similarity": ...,
         //     "test_budgets": [{"complexity": ..., "attempts": ...}, ...],
+        //     "bound_table_max_exponent": ..., "time_limit_ms": ...,
         //     "goal_concepts": [..., ...]
         //   }
         //
@@ -296,18 +299,25 @@ public:
         //      "max_retries":       <integer | "default">,
         //      "max_similarity":    <number | "default">,
         //      "test_budgets":      <array | "default">,
+        //      "bound_table_max_exponent": <integer | "default">,
+        //      "time_limit_ms":    <integer | "default">,
         //      "goal_concepts":     <array>
         //  }
         //
         // Rules:
         //   * The root must be an object.
-        //   * All eleven fields are required. Any other field is an error.
+        //   * All thirteen fields are required. Any other field is an error.
         //   * Duplicate fields are NOT checked here. A json object cannot
         //     hold them, so a caller that parses text must check for them.
         //   * "test_budgets" as an array must be non-empty; each element is
         //     an object with exactly "complexity" and "attempts", both
         //     positive integers. "default" means {{1, 3}} as a whole; it is
         //     not accepted inside an element.
+        //   * "bound_table_max_exponent" is an integer in [0, 32]. It sets
+        //     the table-entry cap to 2^value; larger tables are skipped and
+        //     matching proceeds without bound pruning.
+        //   * "time_limit_ms" is an integer in [1, UINT32_MAX]. A matching
+        //     call that reaches its deadline returns no solution.
         //   * "goal_concepts" must be a non-empty array of integers in
         //     [0, UINT32_MAX], checked like the integer fields below. The
         //     string "default" is NOT accepted, neither for the whole field

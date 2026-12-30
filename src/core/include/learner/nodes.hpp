@@ -41,9 +41,10 @@ public:
     //
     // PRECONDITION: the CALLER ensures that every setting is valid. Nothing
     // is validated, corrected or logged.
-    struct hyperparams {
-        // The default values: the ONLY place these numbers are written.
-        struct defaults {
+    struct hyperparams : goal_matching::hyperparams {
+        // Node defaults extend the inherited goal-matching defaults. Those
+        // base values are declared only in goal_matching::hyperparams.
+        struct defaults : goal_matching::hyperparams::defaults {
             // The single entry of the default test_budgets.
             static constexpr std::uint32_t test_complexity = 1;
             static constexpr std::uint32_t test_attempts = 3;
@@ -133,8 +134,9 @@ public:
     // read from the leaf learner when building goal-matching matrices.
     // sample_weights has one entry per sample of data and sums to 1.
     //
-    // Implement: initialize data_, weights_, hyperparams_ and leaf_learner_,
-    // in that order. Empty body.
+    // Implement: initialize data_, weights_, hyperparams_, matcher_ and
+    // leaf_learner_, in that order. Construct matcher_ from params' inherited
+    // goal_matching::hyperparams base. Empty body.
     nodes(const equinox::dataset& data,
           const weights& sample_weights,
           const hyperparams& params,
@@ -182,7 +184,7 @@ public:
     //      That shared helper's full row/column/record contract is in the
     //      private goal_matching_utils.hpp. Use
     //      k = min(matrix row count, data_.goal_arity()), then call
-    //      goal_matching{}.solve(matrix, k) for each branch. This maximizes the
+    //      matcher_.solve(matrix, k) for each branch. This maximizes the
     //      number of distinct goal positions bound by available rows, so a
     //      branch may carry a positive-scoring partial matching. For every
     //      sample surviving the selected-cell intersection, the matching
@@ -218,7 +220,7 @@ public:
     //   6. For a terminal node, call
     //      leaf_learner_.add_leaf(contexts, matching) directly. The leaf
     //      learner uses this already-solved branch result; it never rebuilds
-    //      the matrix or calls goal_matching{}.solve. If it returns an index, write
+    //      the matrix or calls matcher_.solve again. If it returns an index, write
     //      a valid leaf node with that index. If it returns nullopt, write an
     //      invalid leaf node with index 0.
     //
@@ -256,6 +258,9 @@ private:
 
     // The settings. Not owned.
     const hyperparams& hyperparams_;
+
+    // Reuses the inherited goal-matching settings for every branch solve.
+    goal_matching matcher_;
 
     // Appends valid terminal leaves and updates the leaf portion of the tree
     // report. The tree learner owns the helper and guarantees its lifetime.

@@ -36,8 +36,8 @@
 //      does not constrain the exact search.
 //   3. Build an optional upper-bound table. For every suffix of rows, sample,
 //      and column, store that sample's largest cell score available in that
-//      column. The table is omitted if it would exceed 2^24 double entries
-//      (128 MiB); omitting it disables pruning but does not change results.
+//      column. The table is omitted if it would exceed the configured 2^E
+//      entry cap; omitting it disables pruning but does not change results.
 //   4. Search depth first. Selections use increasing row indexes, and each
 //      row's available columns are visited in descending immediate score.
 //      The path has at most k coordinates. Reusable per-depth/per-column
@@ -53,8 +53,10 @@
 //      with coordinates in increasing row order and k set to their count.
 //
 // At most k recursive levels are active. The optional bound table is capped
-// at 2^24 double entries (128 MiB); the reusable child-intersection buffers
-// and input matrix require additional memory. This file declares only;
+// by the configured exponent (default 2^16 double entries, 512 KiB); the
+// reusable child-intersection buffers and input matrix require additional
+// memory. Search stops at the configured time limit (default 500 ms), in
+// which case solve() returns the default result. This file declares only;
 // implementation belongs in learner/goal_matching.cpp.
 // =========================================================================
 
@@ -67,12 +69,41 @@
 
 namespace equinox::learner {
 
-// Stateless exact matcher for assigning distinct derived-concept rows to
-// goal-position columns. The data types used by the solver are nested here so
-// its public types and solve() operation stay grouped under one named utility.
+// Exact matcher for assigning distinct derived-concept rows to goal-position
+// columns. Each instance holds a reference to caller-owned hyperparameters,
+// so the settings must outlive the matcher. The data types used by the solver
+// are nested here so its public types and solve() operation stay grouped under
+// one named utility.
 class goal_matching {
 public:
-    goal_matching() = default;
+    // Matching behavior is controlled by a reference to caller-owned
+    // settings. Those settings must outlive this solver instance.
+    struct hyperparams {
+        struct defaults {
+            static constexpr std::uint32_t bound_table_max_exponent = 16;
+            static constexpr std::uint32_t time_limit_ms = 500;
+        };
+
+        struct limits {
+            static constexpr std::uint32_t bound_table_max_exponent = 32;
+        };
+
+        // The table may contain at most 2^this many double entries. If the
+        // required table is larger, the exact search proceeds without bound
+        // pruning. Zero permits a one-entry bound table.
+        std::uint32_t bound_table_max_exponent =
+            defaults::bound_table_max_exponent;
+
+        // Maximum elapsed wall-clock time for validation, preprocessing, and
+        // search, in milliseconds. The solver checks the deadline throughout
+        // and returns the no-solution result if it has expired, even when an
+        // incomplete greedy incumbent was found. A single non-interruptible
+        // operation can finish just after the deadline; its result is then
+        // discarded at the next check.
+        std::uint32_t time_limit_ms = defaults::time_limit_ms;
+    };
+
+    explicit goal_matching(const hyperparams& params) noexcept;
 
     // One sample in a matrix cell. The sample index identifies the record and
     // orders it. `score` is this cell's contribution; a selected-cell
@@ -127,13 +158,20 @@ public:
     // an empty common_elements; callers decide whether that is acceptable for
     // their use.
     //
-    // The bound table is capped at 2^24 double entries; if it is too large,
-    // the solver remains exact but explores without upper-bound pruning.
+    // The bound table is capped at 2^bound_table_max_exponent double entries;
+    // if it is too large, the solver remains exact but explores without
+    // upper-bound pruning. If the time limit expires during validation,
+    // preprocessing, or search, the default result is returned. Deadline
+    // checks surround potentially long operations, but cannot interrupt one
+    // while it is running.
     // Record scores must be finite and non-negative. Cell records must be
     // sorted by sample and unique. A sample may have different scores in
     // different cells; those scores are summed as selected cells are
     // intersected.
     result solve(const matrix& cells, std::size_t k) const;
+
+private:
+    const hyperparams& hyperparams_;
 };
 
 } // namespace equinox::learner

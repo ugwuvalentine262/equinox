@@ -14,6 +14,8 @@
     "max_retries": "default",
     "max_similarity": "default",
     "test_budgets": "default",
+    "bound_table_max_exponent": "default",
+    "time_limit_ms": "default",
     "goal_concepts": [0, 1]
   },
   "log": null,

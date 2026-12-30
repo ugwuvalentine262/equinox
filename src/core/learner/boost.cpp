@@ -353,6 +353,14 @@ boost::hyperparams::operator bool() const {
         return false;
     }
 
+    // Exponent zero is valid and permits a one-entry bound table. The
+    // nested limits type is the single source of its maximum accepted value.
+    if (bound_table_max_exponent >
+            goal_matching::hyperparams::limits::bound_table_max_exponent ||
+        time_limit_ms == 0) {
+        return false;
+    }
+
     // max_retries is not listed: every value of it is valid, including 0.
     // The "> 0" comparisons are false for NaN, so NaN is rejected too.
     return max_population > 0 && min_correct > 0 && min_samples_leaf > 0 &&
@@ -394,6 +402,8 @@ nlohmann::json boost::hyperparams::json() {
             {"max_similarity", max_similarity},
             // Moved, not copied: `budgets` is not needed afterwards.
             {"test_budgets", std::move(budgets)},
+            {"bound_table_max_exponent", bound_table_max_exponent},
+            {"time_limit_ms", time_limit_ms},
             // A vector of integers converts straight to a JSON array. An
             // empty one is written as [].
             {"goal_concepts", goal_concepts}};
@@ -413,7 +423,8 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
             "learning_rate",    "min_accuracy",     "min_precision",
             "min_samples_split", "min_samples_leaf", "max_population",
             "min_correct",      "max_retries",      "max_similarity",
-            "test_budgets",     "goal_concepts"};
+            "test_budgets",     "bound_table_max_exponent", "time_limit_ms",
+            "goal_concepts"};
 
         // Reject unknown names, which also catches spelling mistakes.
         for (const auto& item : document.items()) {
@@ -458,6 +469,21 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
         integer("max_population", parsed.max_population, 1);
         integer("min_correct", parsed.min_correct, 1);
         integer("max_retries", parsed.max_retries, 0);
+
+        // This one integer also has an explicit upper bound stored beside
+        // the matching hyperparameter itself. Zero means a one-entry cap.
+        const auto& bound_exponent =
+            required(document, "bound_table_max_exponent");
+        if (!is_default(bound_exponent)) {
+            parsed.bound_table_max_exponent = read_integer(
+                bound_exponent, "bound_table_max_exponent", 0);
+            if (parsed.bound_table_max_exponent >
+                goal_matching::hyperparams::limits::bound_table_max_exponent) {
+                throw validation_error(
+                    "bound_table_max_exponent: out of range");
+            }
+        }
+        integer("time_limit_ms", parsed.time_limit_ms, 1);
 
         // The list is handled on its own, because it has a nested format.
         const auto& budgets = required(document, "test_budgets");

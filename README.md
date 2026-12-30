@@ -80,7 +80,7 @@ equinox-learner -c learner-offline.json
 
 Offline runtime configuration requires `mode: "offline"` and a `model` path.
 Provide `trainset`, a nonempty `testset` array, or both. Training requires a
-`hyperparameters` object containing all eleven fields. See
+`hyperparameters` object containing all thirteen fields. See
 [`samples/learner-offline.json`](samples/learner-offline.json) and
 [`samples/learner-online.json`](samples/learner-online.json) for complete
 configuration examples.
@@ -90,7 +90,10 @@ listed predicate must occur in the concept facts of every training
 sample. The other fields accept their documented literal values or the string
 `"default"`. `test_budgets` can also be an ordered array of entries with
 `complexity` and `attempts` fields. The learner help output gives the accepted
-ranges and defaults.
+ranges and defaults. `bound_table_max_exponent` caps the optional pruning
+table at 2^value entries (default 16, maximum 32); tables above that cap are
+skipped. `time_limit_ms` caps each goal-matching solve (default 500 ms), and a
+timed-out solve returns no match.
 
 The offline report includes training results (or `null` for a test-only run)
 and one testing result per usable testset. Accuracy and precision are weighted

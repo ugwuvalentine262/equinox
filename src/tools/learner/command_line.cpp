@@ -156,6 +156,7 @@ RUNTIME CONFIGURATION: OFFLINE TEMPLATE
       "min_samples_leaf": "default",  "max_population": "default",
       "min_correct": "default",       "max_retries": "default",
       "max_similarity": "default",    "test_budgets": "default",
+      "bound_table_max_exponent": "default", "time_limit_ms": "default",
       "goal_concepts": [0, 1]
     },
     "log": null,
@@ -198,7 +199,7 @@ RUNTIME CONFIGURATION: ONLINE TEMPLATE
              trainset_pending_bytes is at most 2147483647.
 
 HYPERPARAMETERS
-  All eleven are required; each is a value or "default", except
+  All thirteen are required; each is a value or "default", except
   goal_concepts, which has no "default".
     learning_rate                                       number > 0
     min_accuracy, min_precision, max_similarity         number in (0, 1]
@@ -206,6 +207,10 @@ HYPERPARAMETERS
     min_samples_split                                   integer >= 2
     max_retries                                         integer >= 0
     test_budgets   non-empty array of {"complexity": n, "attempts": n}
+    bound_table_max_exponent                            integer in [0, 32]
+      cap on upper-bound table entries is 2^value; larger tables disable pruning
+    time_limit_ms                                       integer > 0, default 500
+      matching that reaches its deadline returns no solution
     goal_concepts  non-empty array of integers >= 0, one concept per goal
                    argument
 

@@ -212,8 +212,13 @@ std::string format_report(const learner_type::report* training,
         }
 
         // The goal concepts also stay on one line. The separator starts
-        // empty again, so there is no comma before the first one.
+        // empty again, so there is no comma before the first one. Close the
+        // budget array first, then print both goal-matching controls.
         out << "],\n"
+            << "            \"bound_table_max_exponent\": "
+            << number(p.bound_table_max_exponent) << ",\n"
+            << "            \"time_limit_ms\": " << number(p.time_limit_ms)
+            << ",\n"
             << "            \"goal_concepts\": [";
         separator = "";
         for (const auto concept_id : p.goal_concepts) {
