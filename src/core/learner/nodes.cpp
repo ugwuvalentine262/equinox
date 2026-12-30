@@ -174,6 +174,7 @@ bool evaluate_candidate(split_candidate& candidate,
                         const sample_indexes& samples,
                         std::vector<context>& contexts,
                         const equinox::dataset& data,
+                        const equinox::goal_concept_vector& goal_concepts,
                         const weights& sample_weights,
                         std::uint32_t min_samples_leaf) {
     applied_test applied(contexts, candidate.predicate);
@@ -195,9 +196,9 @@ bool evaluate_candidate(split_candidate& candidate,
     // entries created by this candidate. Right contexts were unchanged by
     // apply() and therefore describe the right branch as they stand.
     const objective::matrix left_cells = make_objective_matrix(
-        data, sample_weights, candidate.left_samples, contexts);
+        data, goal_concepts, sample_weights, candidate.left_samples, contexts);
     const objective::matrix right_cells = make_objective_matrix(
-        data, sample_weights, candidate.right_samples, contexts);
+        data, goal_concepts, sample_weights, candidate.right_samples, contexts);
 
     const std::size_t goal_arity = data.goal_arity();
     candidate.left_matching = solve_branch(left_cells, goal_arity);
@@ -224,10 +225,12 @@ std::uint32_t choose_sample(const sample_indexes& samples) {
 
 nodes::nodes(const equinox::dataset& data,
              const weights& sample_weights,
+             const equinox::goal_concept_vector& goal_concepts,
              const hyperparams& params,
              leaf_callback on_leaf)
     : data_(data),
       weights_(sample_weights),
+      goal_concepts_(goal_concepts),
       hyperparams_(params),
       on_leaf_(std::move(on_leaf)) {}
 
@@ -306,7 +309,8 @@ equinox::nodes nodes::learn(report& _report) {
                     ++_report.test_count;
 
                     if (!evaluate_candidate(candidate, samples, contexts,
-                                            data_, weights_,
+                                            data_, goal_concepts_,
+                                            weights_,
                                             hyperparams_.min_samples_leaf)) {
                         continue;
                     }

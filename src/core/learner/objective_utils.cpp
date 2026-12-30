@@ -2,8 +2,12 @@
 // objective_utils.cpp
 // ============================================================================
 //
-// Shared matrix construction for candidate-split scoring. The terminal leaf
-// callback receives the matching produced here and does not rebuild it.
+// Shared matrix construction for candidate-split scoring. Each matrix cell
+// records only samples whose target value occurs in the overlap between that
+// goal position's configured input concept and the cell's path-derived
+// concept. Its score is the sample's training weight divided by the number of
+// constants in that overlap. The terminal leaf callback receives the
+// matching produced here and does not rebuild it.
 // ============================================================================
 
 #include "objective_utils.hpp"
@@ -11,6 +15,7 @@
 #include <algorithm> // std::binary_search, std::sort
 #include <cstddef>   // std::size_t
 #include <cstdint>   // std::uint32_t
+#include <cmath>     // std::isfinite
 #include <limits>    // std::numeric_limits
 #include <vector>    // std::vector
 
@@ -18,6 +23,7 @@ namespace equinox::learner {
 
 objective::matrix make_objective_matrix(
     const equinox::dataset& data,
+    const equinox::goal_concept_vector& goal_concepts,
     const weights& sample_weights,
     const sample_indexes& samples,
     const std::vector<context>& contexts) {
@@ -35,7 +41,7 @@ objective::matrix make_objective_matrix(
     const std::size_t row_count = std::min<std::size_t>(
         contexts.at(first_sample).derived_concepts.size(),
         static_cast<std::size_t>(std::numeric_limits<std::uint16_t>::max()) + 1);
-    const std::size_t column_count = data.goal_arity();
+    const std::size_t column_count = goal_concepts.size();
 
     // Allocate every row with the same number of goal-position columns.
     // This produces a rectangular matrix even when some cells remain empty.
@@ -48,25 +54,46 @@ objective::matrix make_objective_matrix(
     sample_indexes ordered_samples = samples;
     std::sort(ordered_samples.begin(), ordered_samples.end());
 
-    // For each sample and each bindable derived concept, record every goal
-    // position whose value occurs in that concept's sorted constants.
-    // A sample can appear at most once in a given cell because each sample
-    // has exactly one goal value at each goal position.
+    // For every sample, derived-concept row, and goal-position column, form
+    // the overlap of the configured input concept with the derived concept.
+    // The target must occur in that overlap, which ensures the target is both
+    // available to the input-state goal concept and admitted by this path's
+    // derived concept. Each sample appears at most once in each cell.
     for (const std::uint32_t sample_index : ordered_samples) {
         const std::size_t sample = sample_index;
         const equinox::dataset::sample& example = data[sample];
         const context& sample_context = contexts.at(sample);
 
         for (std::size_t row = 0; row < row_count; ++row) {
-            const equinox::state::arg_vector& constants =
+            const equinox::state::arg_vector& derived_constants =
                 sample_context.derived_concepts[row];
 
             for (std::size_t column = 0; column < column_count; ++column) {
-                if (std::binary_search(constants.begin(), constants.end(),
-                                       example.goal[column])) {
+                const equinox::state::arg_vector* goal_values =
+                    example.state.find_concept(goal_concepts[column]);
+                if (goal_values == nullptr) {
+                    continue;
+                }
+
+                equinox::state::arg_vector overlap;
+                equinox::state::intersect(*goal_values, derived_constants,
+                                          overlap);
+                if (overlap.empty() ||
+                    !std::binary_search(overlap.begin(), overlap.end(),
+                                        example.goal[column])) {
+                    continue;
+                }
+
+                // A zero training weight carries no objective evidence and
+                // is omitted. Dividing by overlap size makes a sample's
+                // contribution smaller when that row/column binding permits
+                // more candidate constants.
+                const double cell_score =
+                    sample_weights[sample] /
+                    static_cast<double>(overlap.size());
+                if (cell_score > 0.0 && std::isfinite(cell_score)) {
                     cells[row][column].push_back(
-                        objective::element{sample_index,
-                                           sample_weights[sample]});
+                        objective::element{sample_index, cell_score});
                 }
             }
         }

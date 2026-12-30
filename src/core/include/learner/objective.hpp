@@ -8,16 +8,18 @@
 // A matrix row names one bindable derived concept in the contexts at that
 // branch. Since a model binding is uint16_t, only derived indexes 0 through
 // 65535 can be rows. A matrix column names one position of the dataset goal
-// tuple. Cell (i, j)
-// contains the branch samples whose goal[j] occurs in derived_concepts[i].
-// Every cell is ordered by sample index and has no repeated sample. Its
-// records carry weights[sample] as their score.
+// tuple. Cell (i, j) contains branch samples for which the target at goal
+// position j appears in the intersection of the configured goal concept for
+// j and derived_concepts[i]. Each record's score is the sample's training
+// weight divided by the size of that intersection. Zero-score records are
+// omitted. Every cell is ordered by sample index and has no repeated sample.
 //
 // A selection chooses exactly k cells, with no two in the same row or column.
-// Its common set is the weighted intersection of the selected cells. The
-// best selection maximizes the sum of scores in that common set. Ties may
-// resolve either way. The selected cell in column j says which derived
-// concept binds goal position j.
+// Its common set is the intersection of the selected cells' sample indexes.
+// For each sample that survives, its resulting score is the sum of its score
+// in every selected cell. The best selection maximizes the sum of those
+// accumulated scores. Ties may resolve either way. The selected cell in
+// column j says which derived concept binds goal position j.
 //
 // For a leaf, k is the goal arity: every goal position must be bound to a
 // different derived concept. A leaf is valid only when a full selection is
@@ -33,22 +35,20 @@
 //      the current common set; the first chosen cell initializes that set.
 //      A zero-weight/empty intersection is still a valid assignment seed.
 //   3. Process rows in order with rolling DP layers. A state contains a mask
-//      of used columns, the current common set, its cached weighted sum, and
-//      the selected coordinates. From each state, either skip this row or
-//      select one cell in an unused column. Prune transitions that cannot
-//      still reach exactly k selections with the remaining rows.
+//      of used columns, the current common set with per-sample accumulated
+//      scores, and the selected coordinates. From each state, either skip
+//      this row or select one cell in an unused column. Prune transitions
+//      that cannot still reach exactly k selections with the remaining rows.
 //   4. For a nonempty selection, intersect the current common set with the
-//      added cell using a linear two-pointer scan by sample index. Since a
-//      sample has one fixed weight in every cell, copy its record from either
-//      input set when it survives the intersection.
-//   5. For states with the same used-column mask, maintain only the
-//      inclusion-maximal common sets: discard a candidate contained in an
-//      existing set; otherwise remove existing sets contained in it. Equal
-//      sets keep one representative. This dominance rule is valid because
-//      weights are non-negative and future intersections preserve inclusion.
-//   6. A state whose current weight is no greater than the incumbent can be
-//      pruned once it has selected at least one cell: later intersections
-//      cannot increase its weight, and ties need not replace the incumbent.
+//      added cell using a linear two-pointer scan by sample index. For each
+//      surviving sample, add the new cell's score to its accumulated score.
+//   5. For states with the same used-column mask, discard a state only when
+//      another state has a superset of its samples and an equal-or-greater
+//      accumulated score for every sample in the smaller set. Future
+//      intersections preserve this dominance relation and add the same
+//      future cell scores to samples shared by both states.
+//   6. Do not prune a partial state by its current total score: another cell
+//      adds score to surviving samples, so a partial total may increase.
 //      Complete k-cell states compete directly for the incumbent and are not
 //      added to the DP layer. Return the best complete assignment, with its
 //      coordinates sorted by row and k set to the number selected.
@@ -67,7 +67,8 @@
 namespace equinox::learner::objective {
 
 // One sample in a matrix cell. The sample index identifies the record and
-// orders it; score is weights[sample], not dataset certainty.
+// orders it. `score` is this cell's contribution; a selected-cell
+// intersection adds the contributions for each surviving sample.
 struct element {
     std::uint32_t sample;
     double score;
@@ -87,9 +88,11 @@ struct coordinate {
 };
 
 struct result {
-    // The weighted intersection of the selected cells. Empty means no sample
-    // satisfies every selected binding. Such a result is not a valid leaf,
-    // though it still has a defined zero score for split comparison.
+    // The sample intersection of the selected cells, with each surviving
+    // sample's score equal to the sum of its selected-cell contributions.
+    // Empty means no sample satisfies every selected binding. Such a result
+    // is not a valid leaf, though it still has a defined zero score for split
+    // comparison.
     set common_elements;
 
     // One selected cell per matched column, sorted by increasing row. No row
@@ -101,7 +104,7 @@ struct result {
     // requesting k > 0 accepts a full assignment only when this equals k.
     std::size_t k = 0;
 
-    // Sum of record scores in common_elements.
+    // Sum of accumulated record scores in common_elements.
     static double weighted_sum(const set& elements) noexcept;
 };
 
@@ -116,8 +119,9 @@ struct result {
 //
 // The exact search is exponential in the number of columns, bounded here by
 // 20. Record scores must be finite and non-negative. Cell records must be
-// sorted by sample and unique; all records for a given sample must carry the
-// same score in every cell.
+// sorted by sample and unique. A sample may have different scores in
+// different cells; those scores are summed as selected cells are
+// intersected.
 result solve(const matrix& cells, std::size_t k);
 
 } // namespace equinox::learner::objective

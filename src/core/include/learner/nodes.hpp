@@ -137,24 +137,32 @@ public:
         const objective::result& matching)>;
 
     // Binds the learner to its training inputs. Nothing is copied or
-    // checked, so all three arguments must outlive this object.
+    // checked, so the dataset, sample weights, goal-concept vector, and
+    // hyperparameters must outlive this object.
     // sample_weights has one entry per sample of data and sums to 1.
     // on_leaf is kept by value and must not be empty (not checked).
     //
-    // Implement: initialize data_, weights_, hyperparams_ and on_leaf_
-    // (std::move), in that order. Empty body.
+    // Implement: initialize data_, weights_, goal_concepts_, hyperparams_ and
+    // on_leaf_ (std::move), in that order. Empty body.
     nodes(const equinox::dataset& data,
           const weights& sample_weights,
+          const equinox::goal_concept_vector& goal_concepts,
           const hyperparams& params,
           leaf_callback on_leaf);
 
     // Deleted so that a temporary cannot leave a dangling reference.
     nodes(const equinox::dataset&&, const weights&,
-          const hyperparams&, leaf_callback) = delete;
+          const equinox::goal_concept_vector&, const hyperparams&,
+          leaf_callback) = delete;
     nodes(const equinox::dataset&, const weights&&,
-          const hyperparams&, leaf_callback) = delete;
+          const equinox::goal_concept_vector&, const hyperparams&,
+          leaf_callback) = delete;
     nodes(const equinox::dataset&, const weights&,
-          const hyperparams&&, leaf_callback) = delete;
+          const equinox::goal_concept_vector&&, const hyperparams&,
+          leaf_callback) = delete;
+    nodes(const equinox::dataset&, const weights&,
+          const equinox::goal_concept_vector&, const hyperparams&&,
+          leaf_callback) = delete;
 
     // Learns the nodes and returns them. The caller owns the result.
     // _report is reset first, then filled.
@@ -178,17 +186,20 @@ public:
     //   3. Evaluate a candidate by applying it to each sample context in the
     //      node. A passing test routes left; an empty result routes right.
     //      Build one objective matrix per branch with
-    //      make_objective_matrix(data_, weights_, branch_samples, contexts).
+    //      make_objective_matrix(data_, goal_concepts_, weights_,
+    //      branch_samples, contexts).
     //      That shared helper's full row/column/record contract is in the
     //      private objective_utils.hpp. Use
     //      k = min(matrix row count, data_.goal_arity()), then call
     //      objective::solve(matrix, k) for each branch. This maximizes the
     //      number of distinct goal positions bound by available rows, so a
-    //      branch may carry a positive-scoring partial matching. Its score is
-    //      the weighted sum of the non-empty common sample set; no matching
-    //      or an empty common set scores 0. Keep each branch's complete
-    //      objective::result along with its score. The candidate score is
-    //      left score + right score.
+    //      branch may carry a positive-scoring partial matching. For every
+    //      sample surviving the selected-cell intersection, the objective
+    //      result stores the sum of that sample's selected-cell contributions.
+    //      The branch score is the sum of those accumulated values; no
+    //      matching or an empty common set scores 0. Keep each branch's
+    //      complete objective::result along with its score. The candidate
+    //      score is left score + right score.
     //      Reject the candidate if either branch is empty or has fewer than
     //      min_samples_leaf samples. Retract the candidate on every context
     //      where apply() passed, including when evaluation fails by exception.
@@ -250,6 +261,11 @@ private:
 
     // The sample weights, summing to 1. Not owned.
     const weights& weights_;
+
+    // The predicate used for each position of the goal tuple. Not owned;
+    // provided explicitly because it belongs to the leaf/tree settings and
+    // is needed to construct every branch's objective matrix.
+    const equinox::goal_concept_vector& goal_concepts_;
 
     // The settings. Not owned.
     const hyperparams& hyperparams_;

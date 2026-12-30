@@ -136,8 +136,9 @@ public:
     //      hyperparams_.goal_concepts. Construct a learner::leafs helper
     //      bound to dataset_, weights_, hyperparams_ and
     //      static_cast<leafs::report&>(_report).
-    //   3. Construct learner::nodes with dataset_, weights_, hyperparams_,
-    //      and a callback capturing the destination and leaf helper. For each
+    //   3. Construct learner::nodes with dataset_, weights_,
+    //      hyperparams_.goal_concepts, the nodes::hyperparams base, and a
+    //      callback capturing the destination and leaf helper. For each
     //      terminal branch, call leaf_helper.add_leaf(destination, contexts,
     //      matching), passing the contexts and objective result inherited
     //      from the branch search. It returns that optional index to the node

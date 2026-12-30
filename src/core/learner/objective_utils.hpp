@@ -6,19 +6,24 @@
 // split. Terminal leaf evaluation consumes the result saved from that split
 // and does not build another matrix. Keeping matrix construction in one
 // helper prevents branch scoring from disagreeing about row indexes, sample
-// ordering, or weights.
+// ordering, goal concepts, or per-cell scores.
 //
 // For a non-empty branch `samples`:
 //   * each row i represents derived_concepts[i] in the branch contexts;
 //     include only bindable rows, i.e. i < min(size, 65536), because the
 //     resulting leaf binding is serialized as uint16_t;
-//   * each column j represents goal tuple position j, so there are exactly
-//     data.goal_arity() columns;
-//   * cell [i][j] gets {s, weights[s]} iff data[s].goal[j] occurs in
-//     contexts[s].derived_concepts[i].
+//   * each column j represents goal tuple position j and uses
+//     goal_concepts[j] as that position's input concept predicate;
+//   * for each sample s, intersect the constants in
+//     data[s].state.concepts()[goal_concepts[j]] with
+//     contexts[s].derived_concepts[i];
+//   * insert {s, weights[s] / intersection_size} in cell [i][j] only when
+//     the intersection is nonempty, contains data[s].goal[j], and the
+//     calculated score is greater than zero.
 //
 // Preconditions:
 //   * `samples` has unique, in-range dataset indexes;
+//   * `goal_concepts.size() == data.goal_arity()`;
 //   * `weights.size() == data.size()` and weights are finite, non-negative,
 //     and sum to 1 (allowing the usual floating-point rounding error);
 //   * every sample in `samples` has the same derived_concepts size in its
@@ -47,6 +52,7 @@ namespace equinox::learner {
 
 objective::matrix make_objective_matrix(
     const equinox::dataset& data,
+    const equinox::goal_concept_vector& goal_concepts,
     const weights& sample_weights,
     const sample_indexes& samples,
     const std::vector<context>& contexts);
