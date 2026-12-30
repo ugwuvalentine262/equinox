@@ -94,7 +94,8 @@ ranges and defaults. `bound_table_max_exponent` caps the optional pruning table
 at 2^value entries (default 20, maximum 32). If the row-suffix table is too
 large, the matcher uses a looser all-rows maxima layer when that fits;
 otherwise pruning is disabled. `time_limit_ms` caps each goal-matching solve
-(default 500 ms), and a timed-out solve returns no match.
+(default 500 ms); a timed-out solve returns its best complete match found so
+far, or no match if it has not found one yet.
 
 The offline report includes training results (or `null` for a test-only run)
 and one testing result per usable testset. Accuracy and precision are weighted

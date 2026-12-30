@@ -96,11 +96,10 @@ public:
             defaults::bound_table_max_exponent;
 
         // Maximum elapsed wall-clock time for validation, preprocessing, and
-        // search, in milliseconds. The solver checks the deadline throughout
-        // and returns the no-solution result if it has expired, even when an
-        // incomplete greedy incumbent was found. A single non-interruptible
-        // operation can finish just after the deadline; its result is then
-        // discarded at the next check.
+        // search, in milliseconds. If the deadline expires, the solver
+        // returns its best complete assignment found so far; if none has been
+        // found, it returns the no-solution result. A single non-interruptible
+        // operation can finish just after the deadline before the next check.
         std::uint32_t time_limit_ms = defaults::time_limit_ms;
     };
 
@@ -141,36 +140,39 @@ public:
         std::vector<coordinate> selected_cells;
 
         // Number of cells selected. Zero is the no-solution sentinel. A
-        // caller requesting k > 0 accepts a full assignment only when this
-        // equals k.
+        // successful result selects min(matrix row count, column count)
+        // cells.
         std::size_t k = 0;
 
         // Sum of accumulated record scores in common_elements.
         static double weighted_sum(const set& elements) noexcept;
     };
 
-    // Select exactly k cells with distinct rows and columns, maximizing the
-    // weighted sum of their common sample intersection.
+    // Select exactly min(row_count, column_count) cells with distinct rows
+    // and columns, maximizing the weighted sum of their common sample
+    // intersection.
     //
-    // The input must be rectangular, have at least one column, and have at
-    // most 20 columns. k must be positive and no greater than either
-    // dimension. If these conditions fail, or no row/column assignment of
-    // size k exists, return the default result. A valid assignment may have
-    // an empty common_elements; callers decide whether that is acceptable for
-    // their use.
+    // The input must be rectangular, have between one and 20 columns, and
+    // have at least one row. If these conditions fail, return the default
+    // result. Since the selected count is the smaller dimension, every row
+    // or every column is used. A valid assignment may have an empty
+    // common_elements; callers decide whether that is acceptable for their
+    // use.
     //
     // The bound table is capped at 2^bound_table_max_exponent double entries;
     // if the suffix table is too large, the solver tries a single all-rows
     // maxima layer before falling back to no upper-bound pruning. Either
-    // fallback keeps the search exact. If the time limit expires during
-    // validation, preprocessing, or search, the default result is returned.
+    // fallback keeps the search exact. The greedy seed is built before the
+    // bound table; after that, a timeout returns the best complete assignment
+    // found so far. A timeout before any complete assignment returns the
+    // default result.
     // Search clock reads are batched across 512 work items; checks surround
     // long operations, but cannot interrupt one while it is running.
     // Record scores must be finite and non-negative. Cell records must be
     // sorted by sample and unique. A sample may have different scores in
     // different cells; those scores are summed as selected cells are
     // intersected.
-    result solve(const matrix& cells, std::size_t k) const;
+    result solve(const matrix& cells) const;
 
 private:
     const hyperparams& hyperparams_;

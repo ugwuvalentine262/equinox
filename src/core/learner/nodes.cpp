@@ -160,11 +160,11 @@ void require_node_range(std::uint64_t position, std::uint64_t size_bits) {
     }
 }
 
-// Computes the goal-matching score used for a branch. The branch solver is asked
-// to match as many rows/goal columns as it can, up to the goal arity. A
-// positive partial matching can therefore have a positive score and is useful
-// while the learner is still growing a path toward a full terminal binding.
-// No assignment, or an empty common sample set, scores zero.
+// Computes the goal-matching score used for a branch. The matcher selects the
+// smaller matrix dimension, so a branch with fewer derived concepts than goal
+// positions gets a positive partial matching when possible. That score is
+// useful while the learner is still growing toward a full leaf binding. No
+// assignment, or an empty common sample set, scores zero.
 double branch_score(const goal_matching::result& matching) noexcept {
     if (matching.k == 0 || matching.common_elements.empty()) {
         return 0.0;
@@ -172,20 +172,15 @@ double branch_score(const goal_matching::result& matching) noexcept {
     return goal_matching::result::weighted_sum(matching.common_elements);
 }
 
-// Solves the branch matrix with the largest matching size its dimensions can
-// support. When there are fewer derived-concept rows than goal columns, this
-// returns a partial matching using every available row. When there are at
-// least as many rows as columns, it requires every goal position to be bound.
+// Solves the branch matrix with its largest possible row/column matching.
+// When there are fewer derived-concept rows than goal columns, this returns a
+// partial matching using every available row. Otherwise it binds every goal
+// position.
 goal_matching::result solve_branch(const goal_matching::matrix& cells,
-                                   std::size_t goal_arity,
                                    const goal_matching& matcher) {
-    const std::size_t k = std::min(cells.size(), goal_arity);
-    if (k == 0) {
-        return {};
-    }
     // Reuse the node learner's configured matcher so the table-memory and
     // per-solve time limits flow from the inherited hyperparameters.
-    return matcher.solve(cells, k);
+    return matcher.solve(cells);
 }
 
 // Scores one candidate after partitioning the current node's samples.
@@ -225,9 +220,8 @@ bool evaluate_candidate(split_candidate& candidate,
     const goal_matching::matrix right_cells = make_goal_matching_matrix(
         data, goal_concepts, sample_weights, candidate.right_samples, contexts);
 
-    const std::size_t goal_arity = data.goal_arity();
-    candidate.left_matching = solve_branch(left_cells, goal_arity, matcher);
-    candidate.right_matching = solve_branch(right_cells, goal_arity, matcher);
+    candidate.left_matching = solve_branch(left_cells, matcher);
+    candidate.right_matching = solve_branch(right_cells, matcher);
 
     candidate.left_score = branch_score(candidate.left_matching);
     candidate.right_score = branch_score(candidate.right_matching);

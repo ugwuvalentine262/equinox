@@ -182,13 +182,12 @@ public:
     //      leaf_learner_.hyperparams_.goal_concepts, weights_,
     //      branch_samples, contexts).
     //      That shared helper's full row/column/record contract is in the
-    //      private goal_matching_utils.hpp. Use
-    //      k = min(matrix row count, data_.goal_arity()), then call
-    //      matcher_.solve(matrix, k) for each branch. This maximizes the
-    //      number of distinct goal positions bound by available rows, so a
-    //      branch may carry a positive-scoring partial matching. For every
-    //      sample surviving the selected-cell intersection, the matching
-    //      result stores the sum of that sample's selected-cell contributions.
+    //      private goal_matching_utils.hpp. Call matcher_.solve(matrix) for
+    //      each branch; it derives k as the smaller matrix dimension. This
+    //      maximizes the number of distinct goal positions bound by available
+    //      rows, so a branch may carry a positive-scoring partial matching.
+    //      For each sample surviving the selected-cell intersection, the
+    //      matching result stores the sum of its selected-cell contributions.
     //      The branch score is the sum of those accumulated values; no
     //      matching or an empty common set scores 0. Keep each branch's
     //      complete goal_matching::result along with its score. The candidate

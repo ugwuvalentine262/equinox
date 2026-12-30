@@ -142,16 +142,14 @@ void intersect(const set& left, const set& right, set& out) {
 // Checks matrix shape, matching dimensions, sample ordering, uniqueness, and
 // score values before the search relies on those invariants.
 bool valid_input(const matrix& cells,
-                 std::size_t k,
                  std::size_t& column_count,
                  deadline_monitor& monitor) {
-    if (cells.empty() || k == 0) {
+    if (cells.empty()) {
         return false;
     }
 
     column_count = cells.front().size();
-    if (column_count == 0 || column_count > 20 ||
-        k > cells.size() || k > column_count) {
+    if (column_count == 0 || column_count > 20) {
         return false;
     }
 
@@ -557,8 +555,6 @@ public:
         return std::move(incumbent_);
     }
 
-    bool timed_out() const noexcept { return monitor_.timed_out(); }
-
 private:
     struct child {
         double score;
@@ -701,7 +697,7 @@ goal_matching::goal_matching(const hyperparams& params) noexcept
     : hyperparams_(params) {}
 
 goal_matching::result goal_matching::solve(
-    const goal_matching::matrix& cells, std::size_t k) const {
+    const goal_matching::matrix& cells) const {
     // One deadline bounds the complete solve call, including input checking,
     // upper-bound table construction, greedy seeding, and exact search.
     const deadline_type deadline =
@@ -716,38 +712,44 @@ goal_matching::result goal_matching::solve(
 
     deadline_monitor monitor(deadline);
     std::size_t column_count = 0;
-    if (!valid_input(cells, k, column_count, monitor) ||
+    if (!valid_input(cells, column_count, monitor) ||
         monitor.timed_out() || !monitor.check_now()) {
         return {};
+    }
+    const std::size_t k = std::min(cells.size(), column_count);
+
+    search_state incumbent = greedy_seed(cells, k, monitor);
+    if (incumbent.selected_cells.size() != k) {
+        return {};
+    }
+    const auto make_result = [](search_state&& best) {
+        goal_matching::result answer;
+        answer.common_elements = std::move(best.common_elements);
+        answer.selected_cells = std::move(best.selected_cells);
+        answer.k = answer.selected_cells.size();
+        return answer;
+    };
+
+    // Build a complete fallback assignment before spending time on the bound
+    // table. If the deadline expires while preparing that table or during
+    // exact search, this seed (or a better complete assignment) is returned.
+    if (monitor.timed_out() || !monitor.check_now()) {
+        return make_result(std::move(incumbent));
     }
 
     upper_bound_table bounds(cells, column_count,
                              hyperparams_.bound_table_max_exponent,
                              monitor);
     if (monitor.timed_out() || !monitor.check_now()) {
-        return {};
-    }
-
-    search_state incumbent = greedy_seed(cells, k, monitor);
-    if (monitor.timed_out() || !monitor.check_now()) {
-        return {};
+        return make_result(std::move(incumbent));
     }
 
     depth_first_search search(cells, k, column_count, std::move(bounds),
                               std::move(incumbent), monitor);
     search_state best = search.run();
-    if (search.timed_out() || !monitor.check_now()) {
-        // A greedy incumbent or partial exact-search result is not returned
-        // after the configured deadline: timeout has the public no-solution
-        // result, just like any other incomplete solve.
-        return {};
-    }
-
-    goal_matching::result answer;
-    answer.common_elements = std::move(best.common_elements);
-    answer.selected_cells = std::move(best.selected_cells);
-    answer.k = answer.selected_cells.size();
-    return answer;
+    // run() retains only complete assignments in its incumbent, so its state
+    // is the best solution found whether search finished exactly or timed out.
+    return make_result(std::move(best));
 }
 
 } // namespace equinox::learner

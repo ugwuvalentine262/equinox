@@ -318,7 +318,8 @@ public:
         //     large, matching uses a looser all-rows maxima layer when it
         //     fits; otherwise it proceeds without bound pruning.
         //   * "time_limit_ms" is an integer in [1, UINT32_MAX]. A matching
-        //     call that reaches its deadline returns no solution.
+        //     call that reaches its deadline returns its best complete
+        //     assignment found so far, or no solution if it has none.
         //   * "goal_concepts" must be a non-empty array of integers in
         //     [0, UINT32_MAX], checked like the integer fields below. The
         //     string "default" is NOT accepted, neither for the whole field
