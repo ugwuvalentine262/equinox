@@ -182,7 +182,7 @@ public:
     //      That shared helper's full row/column/record contract is in the
     //      private goal_matching_utils.hpp. Use
     //      k = min(matrix row count, data_.goal_arity()), then call
-    //      goal_matching::solve(matrix, k) for each branch. This maximizes the
+    //      goal_matching{}.solve(matrix, k) for each branch. This maximizes the
     //      number of distinct goal positions bound by available rows, so a
     //      branch may carry a positive-scoring partial matching. For every
     //      sample surviving the selected-cell intersection, the matching
@@ -218,7 +218,7 @@ public:
     //   6. For a terminal node, call
     //      leaf_learner_.add_leaf(contexts, matching) directly. The leaf
     //      learner uses this already-solved branch result; it never rebuilds
-    //      the matrix or calls goal_matching::solve. If it returns an index, write
+    //      the matrix or calls goal_matching{}.solve. If it returns an index, write
     //      a valid leaf node with that index. If it returns nullopt, write an
     //      invalid leaf node with index 0.
     //

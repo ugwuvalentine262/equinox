@@ -182,7 +182,8 @@ goal_matching::result solve_branch(const goal_matching::matrix& cells,
     if (k == 0) {
         return {};
     }
-    return goal_matching::solve(cells, k);
+    const goal_matching matcher;
+    return matcher.solve(cells, k);
 }
 
 // Scores one candidate after partitioning the current node's samples.

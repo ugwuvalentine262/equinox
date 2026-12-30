@@ -27,9 +27,17 @@
 
 #include <learner/goal_matching.hpp>
 
-namespace equinox::learner::goal_matching {
+namespace equinox::learner {
 
 namespace {
+
+// Keep the implementation helpers concise while leaving all public data
+// types nested under the goal_matching class.
+using element = goal_matching::element;
+using set = goal_matching::set;
+using matrix = goal_matching::matrix;
+using coordinate = goal_matching::coordinate;
+using result = goal_matching::result;
 
 // A partial or complete assignment explored by the exact search.
 //
@@ -479,7 +487,8 @@ private:
 //
 // solve() validates matrix records before using this helper. This public
 // function itself is noexcept and does not repeat that validation.
-double result::weighted_sum(const set& elements) noexcept {
+double goal_matching::result::weighted_sum(
+    const goal_matching::set& elements) noexcept {
     double sum = 0.0;
     for (const element& item : elements) {
         sum += item.score;
@@ -487,7 +496,8 @@ double result::weighted_sum(const set& elements) noexcept {
     return sum;
 }
 
-result solve(const matrix& cells, std::size_t k) {
+goal_matching::result goal_matching::solve(
+    const goal_matching::matrix& cells, std::size_t k) const {
     std::size_t column_count = 0;
     if (!valid_input(cells, k, column_count)) {
         return {};
@@ -495,11 +505,11 @@ result solve(const matrix& cells, std::size_t k) {
 
     search_state best = depth_first_search(cells, k, column_count).run();
 
-    result answer;
+    goal_matching::result answer;
     answer.common_elements = std::move(best.common_elements);
     answer.selected_cells = std::move(best.selected_cells);
     answer.k = answer.selected_cells.size();
     return answer;
 }
 
-} // namespace equinox::learner::goal_matching
+} // namespace equinox::learner

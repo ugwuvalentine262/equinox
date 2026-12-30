@@ -65,67 +65,77 @@
 #include <cstdint>  // std::uint32_t
 #include <vector>   // std::vector
 
-namespace equinox::learner::goal_matching {
+namespace equinox::learner {
 
-// One sample in a matrix cell. The sample index identifies the record and
-// orders it. `score` is this cell's contribution; a selected-cell
-// intersection adds the contributions for each surviving sample.
-struct element {
-    std::uint32_t sample;
-    double score;
+// Stateless exact matcher for assigning distinct derived-concept rows to
+// goal-position columns. The data types used by the solver are nested here so
+// its public types and solve() operation stay grouped under one named utility.
+class goal_matching {
+public:
+    goal_matching() = default;
+
+    // One sample in a matrix cell. The sample index identifies the record and
+    // orders it. `score` is this cell's contribution; a selected-cell
+    // intersection adds the contributions for each surviving sample.
+    struct element {
+        std::uint32_t sample;
+        double score;
+    };
+
+    // Sorted by sample ascending, with at most one record per sample.
+    using set = std::vector<element>;
+
+    // Rectangular table, addressed as matrix[row][column]. It may have zero
+    // rows when the current contexts have no derived concepts. A non-empty
+    // matrix must have the same number of columns in every row.
+    using matrix = std::vector<std::vector<set>>;
+
+    struct coordinate {
+        std::size_t row;
+        std::size_t column;
+    };
+
+    struct result {
+        // The sample intersection of the selected cells, with each surviving
+        // sample's score equal to the sum of its selected-cell contributions.
+        // Empty means no sample satisfies every selected binding. Such a
+        // result is not a valid leaf, though it still has a defined zero score
+        // for split comparison.
+        set common_elements;
+
+        // One selected cell per matched column, sorted by increasing row. No
+        // row or column occurs twice. For a full leaf binding, column j maps
+        // to the derived-concept index in the selected coordinate's row.
+        std::vector<coordinate> selected_cells;
+
+        // Number of cells selected. Zero is the no-solution sentinel. A
+        // caller requesting k > 0 accepts a full assignment only when this
+        // equals k.
+        std::size_t k = 0;
+
+        // Sum of accumulated record scores in common_elements.
+        static double weighted_sum(const set& elements) noexcept;
+    };
+
+    // Select exactly k cells with distinct rows and columns, maximizing the
+    // weighted sum of their common sample intersection.
+    //
+    // The input must be rectangular, have at least one column, and have at
+    // most 20 columns. k must be positive and no greater than either
+    // dimension. If these conditions fail, or no row/column assignment of
+    // size k exists, return the default result. A valid assignment may have
+    // an empty common_elements; callers decide whether that is acceptable for
+    // their use.
+    //
+    // The bound table is capped at 2^24 double entries; if it is too large,
+    // the solver remains exact but explores without upper-bound pruning.
+    // Record scores must be finite and non-negative. Cell records must be
+    // sorted by sample and unique. A sample may have different scores in
+    // different cells; those scores are summed as selected cells are
+    // intersected.
+    result solve(const matrix& cells, std::size_t k) const;
 };
 
-// Sorted by sample ascending, with at most one record per sample.
-using set = std::vector<element>;
-
-// Rectangular table, addressed as matrix[row][column]. It may have zero rows
-// when the current contexts have no derived concepts. A non-empty matrix must
-// have the same number of columns in every row.
-using matrix = std::vector<std::vector<set>>;
-
-struct coordinate {
-    std::size_t row;
-    std::size_t column;
-};
-
-struct result {
-    // The sample intersection of the selected cells, with each surviving
-    // sample's score equal to the sum of its selected-cell contributions.
-    // Empty means no sample satisfies every selected binding. Such a result
-    // is not a valid leaf, though it still has a defined zero score for split
-    // comparison.
-    set common_elements;
-
-    // One selected cell per matched column, sorted by increasing row. No row
-    // or column occurs twice. For a full leaf binding, column j maps to the
-    // derived-concept index in the selected coordinate's row.
-    std::vector<coordinate> selected_cells;
-
-    // Number of cells selected. Zero is the no-solution sentinel. A caller
-    // requesting k > 0 accepts a full assignment only when this equals k.
-    std::size_t k = 0;
-
-    // Sum of accumulated record scores in common_elements.
-    static double weighted_sum(const set& elements) noexcept;
-};
-
-// Selects exactly k cells with distinct rows and columns, maximizing the
-// weighted sum of their common sample intersection.
-//
-// The input must be rectangular, have at least one column, and have at most
-// 20 columns. k must be positive and no greater than either dimension. If
-// these conditions fail, or no row/column assignment of size k exists, return
-// the default result. A valid assignment may have an empty common_elements;
-// callers decide whether that is acceptable for their use.
-//
-// The bound table is capped at 2^24 double entries; if it is too large, the
-// solver remains exact but explores without upper-bound pruning. Record
-// scores must be finite and non-negative. Cell records must be
-// sorted by sample and unique. A sample may have different scores in
-// different cells; those scores are summed as selected cells are
-// intersected.
-result solve(const matrix& cells, std::size_t k);
-
-} // namespace equinox::learner::goal_matching
+} // namespace equinox::learner
 
 #endif // EQUINOX_LEARNER_GOAL_MATCHING_HPP

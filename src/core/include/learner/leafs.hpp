@@ -103,7 +103,7 @@ public:
     // Consumes the goal-matching result already computed for one terminal branch
     // and, if it has a valid complete binding, appends that leaf to the
     // destination bound to this learner. It does not build a matrix or call
-    // goal_matching::solve.
+    // solve() on a goal_matching instance.
     //
     // `contexts[i]` is the path context for dataset sample i. Samples in the
     // matching's common set reached this leaf, and row i in the goal-matching
