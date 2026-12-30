@@ -5,8 +5,8 @@
 // Training-side construction of the leaf records stored by equinox::leafs.
 //
 // The recursive node learner already evaluated each branch with the exact
-// objective solver. When a branch becomes terminal, it passes that result
-// here instead of asking the leaf learner to rebuild or solve the objective
+// goal-matching solver. When a branch becomes terminal, it passes that result
+// here instead of asking the leaf learner to rebuild or solve goal matching
 // matrix. A complete result tells us which path-derived concept belongs to
 // each position in the goal tuple, while its common sample set tells us which
 // training examples support that binding.
@@ -17,7 +17,7 @@
 // therefore bindings[column] = row.
 //
 // The model score for a leaf is the arithmetic mean of the dataset
-// certainties of the samples in the objective's common set. Since valid
+// certainties of the samples in the matching's common set. Since valid
 // datasets require every certainty to be in (0, 1], a nonempty common set
 // produces a score in the interval required by equinox::leafs::add_().
 // ============================================================================
@@ -49,14 +49,14 @@ leafs::leafs(const equinox::dataset& data,
       report_(tree_report),
       destination_(destination) {}
 
-// Append one terminal branch as a model leaf when its inherited objective
+// Append one terminal branch as a model leaf when its inherited goal matching
 // result gives a complete and supported binding. Every check and every value
 // needed for the report is staged before the destination is changed. Once
 // add_ succeeds, the remaining report updates are non-allocating scalar
 // increments, so a failed or invalid candidate cannot leave a partial report.
 std::optional<std::uint32_t> leafs::add_leaf(
     const std::vector<context>& contexts,
-    const objective::result& matching) {
+    const goal_matching::result& matching) {
     // The model's arity comes from its shared goal-concept vector. The
     // configured vector should match the dataset arity, but checking all
     // three here also protects this helper if it is called outside the tree
@@ -69,7 +69,7 @@ std::optional<std::uint32_t> leafs::add_leaf(
 
     // A full assignment has exactly one selected coordinate for every goal
     // position. Even a full-sized coordinate vector is not sufficient if the
-    // objective's explicit matched count is partial, or if no training sample
+    // matching's explicit matched count is partial, or if no training sample
     // survives all selected cells.
     if (matching.k != arity || matching.selected_cells.size() != arity ||
         matching.common_elements.empty()) {
@@ -89,7 +89,7 @@ std::optional<std::uint32_t> leafs::add_leaf(
         static_cast<std::uint32_t>(report_.leaf_count);
 
     // Prepare a slot for every goal position. A sentinel lets us detect any
-    // missing column after reading the objective coordinates. The chosen row
+    // missing column after reading the selected coordinates. The chosen row
     // itself is the uint16_t model binding, so reject values that cannot be
     // represented by the serialized model format.
     constexpr std::size_t unassigned =
@@ -97,7 +97,7 @@ std::optional<std::uint32_t> leafs::add_leaf(
     std::vector<std::size_t> row_for_column(arity, unassigned);
     std::vector<std::size_t> selected_rows;
     selected_rows.reserve(arity);
-    for (const objective::coordinate& selected : matching.selected_cells) {
+    for (const goal_matching::coordinate& selected : matching.selected_cells) {
         if (selected.row > static_cast<std::size_t>(
                                std::numeric_limits<std::uint16_t>::max()) ||
             selected.column >= arity ||
@@ -125,15 +125,15 @@ std::optional<std::uint32_t> leafs::add_leaf(
         bindings.push_back(static_cast<std::uint16_t>(row_for_column[column]));
     }
 
-    // Sum the certainty of each distinct common sample. objective::set is
+    // Sum the certainty of each distinct common sample. goal_matching::set is
     // specified as sorted by sample with no duplicates; the loop uses those
     // dataset indexes directly, and validates their bounds before access.
     // The average deliberately uses certainty rather than the boosting
-    // weight stored in objective::element::score.
+    // weight stored in goal_matching::element::score.
     double certainty_sum = 0.0;
     std::size_t previous_sample = 0;
     bool have_previous_sample = false;
-    for (const objective::element& common : matching.common_elements) {
+    for (const goal_matching::element& common : matching.common_elements) {
         const std::size_t sample_index =
             static_cast<std::size_t>(common.sample);
         if (sample_index >= data_.size() || sample_index >= contexts.size() ||
@@ -168,7 +168,7 @@ std::optional<std::uint32_t> leafs::add_leaf(
     }
 
     // Keep the report count representable. This check is normally redundant
-    // because a dataset cannot contain more than size_t samples and objective
+    // because a dataset cannot contain more than size_t samples and matching
     // common sets cannot contain more than the dataset, but it makes the
     // post-append update explicitly safe on every supported platform.
     if (matching.common_elements.size() >

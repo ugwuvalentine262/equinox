@@ -20,7 +20,7 @@
 
 #include <cstddef>      // std::size_t
 
-#include <learner/objective.hpp> // objective::result from parent split scoring
+#include <learner/goal_matching.hpp> // goal_matching::result from split scoring
 #include <nodes.hpp>    // equinox::nodes
 
 #include "leafs.hpp"    // learner::sample_indexes (this folder)
@@ -130,7 +130,7 @@ public:
     // Binds the learner to its training inputs. Nothing is copied or
     // checked, so the dataset, sample weights, hyperparameters, and leaf
     // learner must outlive this object. The goal-concept configuration is
-    // read from the leaf learner when building objective matrices.
+    // read from the leaf learner when building goal-matching matrices.
     // sample_weights has one entry per sample of data and sums to 1.
     //
     // Implement: initialize data_, weights_, hyperparams_ and leaf_learner_,
@@ -156,7 +156,7 @@ public:
     // indexes 0..data_.size()-1. For every node holding
     // `samples`, starting at bit `position`, and carrying `matching` and
     // `score` from the parent split:
-    //   1. Do not solve the current node again. `matching` is the objective
+    //   1. Do not solve the current node again. `matching` is the goal-matching
     //      result already computed for this branch while evaluating the
     //      split that produced it, and `score` is that branch's score. The
     //      root has no producing split, so it starts with an empty result
@@ -175,21 +175,21 @@ public:
     //      collisions are treated as duplicates.
     //   3. Evaluate a candidate by applying it to each sample context in the
     //      node. A passing test routes left; an empty result routes right.
-    //      Build one objective matrix per branch with
-    //      make_objective_matrix(data_,
+    //      Build one goal-matching matrix per branch with
+    //      make_goal_matching_matrix(data_,
     //      leaf_learner_.hyperparams_.goal_concepts, weights_,
     //      branch_samples, contexts).
     //      That shared helper's full row/column/record contract is in the
-    //      private objective_utils.hpp. Use
+    //      private goal_matching_utils.hpp. Use
     //      k = min(matrix row count, data_.goal_arity()), then call
-    //      objective::solve(matrix, k) for each branch. This maximizes the
+    //      goal_matching::solve(matrix, k) for each branch. This maximizes the
     //      number of distinct goal positions bound by available rows, so a
     //      branch may carry a positive-scoring partial matching. For every
-    //      sample surviving the selected-cell intersection, the objective
+    //      sample surviving the selected-cell intersection, the matching
     //      result stores the sum of that sample's selected-cell contributions.
     //      The branch score is the sum of those accumulated values; no
     //      matching or an empty common set scores 0. Keep each branch's
-    //      complete objective::result along with its score. The candidate
+    //      complete goal_matching::result along with its score. The candidate
     //      score is left score + right score.
     //      Reject the candidate if either branch is empty or has fewer than
     //      min_samples_leaf samples. Retract the candidate on every context
@@ -206,10 +206,10 @@ public:
     //      feasible, stop and make a terminal node. Ties do not split.
     //   5. For an accepted candidate, apply it to the node's sample
     //      contexts. The left child starts at position + bits + 68. Recurse
-    //      left with the left branch's samples, contexts, objective result,
+    //      left with the left branch's samples, contexts, matching result,
     //      and score; retract the test on the left samples after that
     //      recursion. Recurse right with the right branch's samples,
-    //      objective result, and score; right contexts remain unchanged by
+    //      matching result, and score; right contexts remain unchanged by
     //      this test. Start the right subtree at the end bit returned by the
     //      left subtree. Finally write this internal node with both child
     //      positions. The recursive helper returns the first free bit
@@ -218,7 +218,7 @@ public:
     //   6. For a terminal node, call
     //      leaf_learner_.add_leaf(contexts, matching) directly. The leaf
     //      learner uses this already-solved branch result; it never rebuilds
-    //      the matrix or calls objective::solve. If it returns an index, write
+    //      the matrix or calls goal_matching::solve. If it returns an index, write
     //      a valid leaf node with that index. If it returns nullopt, write an
     //      invalid leaf node with index 0.
     //

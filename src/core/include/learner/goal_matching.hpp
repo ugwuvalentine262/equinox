@@ -1,5 +1,5 @@
 // =========================================================================
-// learner/objective.hpp
+// learner/goal_matching.hpp
 // =========================================================================
 //
 // The exact weighted-set matching utility used to evaluate a branch of a
@@ -27,7 +27,7 @@
 // with an empty common set is not a valid leaf. For split evaluation, an
 // empty common set has score zero.
 //
-// Exact solver outline for learner/objective.cpp:
+// Exact solver outline for learner/goal_matching.cpp:
 //   1. Validate the rectangular shape, column cap, k, sorted unique cell
 //      records, and finite non-negative scores. Invalid input returns {}.
 //   2. Seed the incumbent with a greedy valid k-cell assignment. At each
@@ -55,17 +55,17 @@
 // At most k recursive levels are active. The optional bound table is capped
 // at 2^24 double entries (128 MiB); the reusable child-intersection buffers
 // and input matrix require additional memory. This file declares only;
-// implementation belongs in learner/objective.cpp.
+// implementation belongs in learner/goal_matching.cpp.
 // =========================================================================
 
-#ifndef EQUINOX_LEARNER_OBJECTIVE_HPP
-#define EQUINOX_LEARNER_OBJECTIVE_HPP
+#ifndef EQUINOX_LEARNER_GOAL_MATCHING_HPP
+#define EQUINOX_LEARNER_GOAL_MATCHING_HPP
 
 #include <cstddef>  // std::size_t
 #include <cstdint>  // std::uint32_t
 #include <vector>   // std::vector
 
-namespace equinox::learner::objective {
+namespace equinox::learner::goal_matching {
 
 // One sample in a matrix cell. The sample index identifies the record and
 // orders it. `score` is this cell's contribution; a selected-cell
@@ -126,6 +126,6 @@ struct result {
 // intersected.
 result solve(const matrix& cells, std::size_t k);
 
-} // namespace equinox::learner::objective
+} // namespace equinox::learner::goal_matching
 
-#endif // EQUINOX_LEARNER_OBJECTIVE_HPP
+#endif // EQUINOX_LEARNER_GOAL_MATCHING_HPP

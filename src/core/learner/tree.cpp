@@ -82,7 +82,7 @@ equinox::tree tree::learn(report& _report) const {
 
         return learned;
     } catch (const std::exception& error) {
-        // Node generation, objective evaluation, leaf construction, allocation,
+        // Node generation, goal-matching evaluation, leaf construction, allocation,
         // and model assembly can all throw. Preserve the diagnostic at this
         // public boundary, then convert the failure to an empty result.
         std::clog << "tree learner failed: " << error.what() << '\n';

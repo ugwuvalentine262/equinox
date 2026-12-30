@@ -1,9 +1,9 @@
 // ============================================================================
-// objective.cpp (depth-first branch and bound)
+// goal_matching.cpp (depth-first branch and bound)
 // ============================================================================
 //
 // Exact depth-first search for the contract declared in
-// <learner/objective.hpp>. A selection chooses cells in increasing row order.
+// <learner/goal_matching.hpp>. A selection chooses cells in increasing row order.
 // For each row, children are visited from greatest immediate score to least.
 // An optimistic upper bound skips a subtree only when none of its completions
 // can strictly beat the best complete assignment found so far.
@@ -25,9 +25,9 @@
 #include <utility>     // std::move
 #include <vector>      // std::vector
 
-#include <learner/objective.hpp>
+#include <learner/goal_matching.hpp>
 
-namespace equinox::learner::objective {
+namespace equinox::learner::goal_matching {
 
 namespace {
 
@@ -502,4 +502,4 @@ result solve(const matrix& cells, std::size_t k) {
     return answer;
 }
 
-} // namespace equinox::learner::objective
+} // namespace equinox::learner::goal_matching

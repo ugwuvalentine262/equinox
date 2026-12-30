@@ -6,11 +6,11 @@
 //
 // A candidate test partitions the samples by context::apply(): a non-empty
 // result is the left branch and an empty result is the right branch. The
-// objective matching and score for both branches are calculated while the
+// goal matching and score for both branches are calculated while the
 // candidate is being evaluated. If that candidate is later accepted, those
 // exact matching results travel with their child branches. A terminal node
 // passes its inherited result directly to the leaf learner; it does not solve
-// the objective again.
+// the goal-matching solver again.
 // ============================================================================
 
 #include <algorithm>  // std::sort
@@ -28,12 +28,12 @@
 #include <vector>        // std::vector
 
 #include <dataset.hpp>              // equinox::dataset
-#include <learner/objective.hpp>     // objective matching and score
+#include <learner/goal_matching.hpp> // goal matching and score
 #include <learner/nodes.hpp>         // equinox::learner::nodes
 #include <nodes.hpp>                 // equinox::nodes::field_width
 
 #include "context.hpp"              // per-sample path state
-#include "objective_utils.hpp"      // shared branch-matrix construction
+#include "goal_matching_utils.hpp"  // shared branch-matrix construction
 #include "test.hpp"                 // generated encoded split tests
 
 namespace equinox::learner {
@@ -41,7 +41,7 @@ namespace equinox::learner {
 namespace {
 
 // A candidate split together with all data needed to either recurse through
-// it or discard it. The objective results are retained because they become
+// it or discard it. The goal-matching results are retained because they become
 // the inherited matching information of the left and right children if this
 // candidate wins.
 struct split_candidate {
@@ -51,8 +51,8 @@ struct split_candidate {
     test predicate;
     sample_indexes left_samples;
     sample_indexes right_samples;
-    objective::result left_matching;
-    objective::result right_matching;
+    goal_matching::result left_matching;
+    goal_matching::result right_matching;
     double left_score = 0.0;
     double right_score = 0.0;
     double combined_score = 0.0;
@@ -83,7 +83,7 @@ std::size_t test_hash(const test& predicate) {
 //
 // The guard is intentionally non-copyable. A single owner must be responsible
 // for retracting these mutations, and the destructor provides rollback when
-// matrix allocation, objective solving, or recursive learning throws.
+// matrix allocation, goal matching, or recursive learning throws.
 class applied_test {
 public:
     applied_test(std::vector<context>& contexts, const test& predicate)
@@ -160,35 +160,35 @@ void require_node_range(std::uint64_t position, std::uint64_t size_bits) {
     }
 }
 
-// Computes the objective score used for a branch. The branch solver is asked
+// Computes the goal-matching score used for a branch. The branch solver is asked
 // to match as many rows/goal columns as it can, up to the goal arity. A
 // positive partial matching can therefore have a positive score and is useful
 // while the learner is still growing a path toward a full terminal binding.
 // No assignment, or an empty common sample set, scores zero.
-double branch_score(const objective::result& matching) noexcept {
+double branch_score(const goal_matching::result& matching) noexcept {
     if (matching.k == 0 || matching.common_elements.empty()) {
         return 0.0;
     }
-    return objective::result::weighted_sum(matching.common_elements);
+    return goal_matching::result::weighted_sum(matching.common_elements);
 }
 
 // Solves the branch matrix with the largest matching size its dimensions can
 // support. When there are fewer derived-concept rows than goal columns, this
 // returns a partial matching using every available row. When there are at
 // least as many rows as columns, it requires every goal position to be bound.
-objective::result solve_branch(const objective::matrix& cells,
-                               std::size_t goal_arity) {
+goal_matching::result solve_branch(const goal_matching::matrix& cells,
+                                   std::size_t goal_arity) {
     const std::size_t k = std::min(cells.size(), goal_arity);
     if (k == 0) {
         return {};
     }
-    return objective::solve(cells, k);
+    return goal_matching::solve(cells, k);
 }
 
 // Scores one candidate after partitioning the current node's samples.
 //
 // Returns false when the split violates a branch-size constraint. On true,
-// candidate owns the partition, both objective results and both branch scores.
+// candidate owns the partition, both matching results and both branch scores.
 // The applied_test guard always restores the contexts before this function
 // returns, including when one of its allocations throws.
 bool evaluate_candidate(split_candidate& candidate,
@@ -216,9 +216,9 @@ bool evaluate_candidate(split_candidate& candidate,
     // Build each matrix while the left contexts still contain the derived
     // entries created by this candidate. Right contexts were unchanged by
     // apply() and therefore describe the right branch as they stand.
-    const objective::matrix left_cells = make_objective_matrix(
+    const goal_matching::matrix left_cells = make_goal_matching_matrix(
         data, goal_concepts, sample_weights, candidate.left_samples, contexts);
-    const objective::matrix right_cells = make_objective_matrix(
+    const goal_matching::matrix right_cells = make_goal_matching_matrix(
         data, goal_concepts, sample_weights, candidate.right_samples, contexts);
 
     const std::size_t goal_arity = data.goal_arity();
@@ -229,7 +229,7 @@ bool evaluate_candidate(split_candidate& candidate,
     candidate.right_score = branch_score(candidate.right_matching);
     candidate.combined_score = candidate.left_score + candidate.right_score;
 
-    // `applied` retracts the test here. The copied objective results remain
+    // `applied` retracts the test here. The copied matching results remain
     // valid because they own their selected coordinates and common records.
     return true;
 }
@@ -264,7 +264,7 @@ equinox::nodes nodes::learn(report& _report) {
         return result;
     }
 
-    // The sample index stored in objective records and leaf bindings is
+    // The sample index stored in goal-matching records and leaf bindings is
     // uint32_t. Reject a dataset whose last sample cannot be named.
     if (data_.size() - 1 > static_cast<std::size_t>(
                                 std::numeric_limits<std::uint32_t>::max())) {
@@ -290,14 +290,14 @@ equinox::nodes nodes::learn(report& _report) {
     // There is no parent split for the root, so its inherited matching is the
     // default no-solution result and its score is zero. Every later node gets
     // the exact result and score calculated for its branch by its parent.
-    const objective::result no_parent_matching{};
+    const goal_matching::result no_parent_matching{};
 
     // The generic self parameter allows this recursive lambda to call itself
     // without type-erasing the function into std::function.
     auto recurse = [&](auto&& self,
                        const sample_indexes& samples,
                        std::uint64_t position,
-                       const objective::result& inherited_matching,
+                       const goal_matching::result& inherited_matching,
                        double inherited_score) -> std::uint64_t {
         // Choose the best feasible candidate in configured budget order.
         // Ties keep the first candidate because replacement below is strict.
@@ -334,7 +334,7 @@ equinox::nodes nodes::learn(report& _report) {
                     // Ignore padding outside the meaningful bit count when
                     // hashing. A test identical to one already tried at this
                     // node does not get re-applied to the same samples or
-                    // re-solve the same branch objectives.
+                    // recompute the same branch goal matchings.
                     if (!seen_test_hashes.insert(test_hash(generated)).second) {
                         continue;
                     }
@@ -420,7 +420,7 @@ equinox::nodes nodes::learn(report& _report) {
         sample_indexes actual_right;
         chosen_test.partition(samples, actual_left, actual_right);
 
-        // Recheck deterministic partitioning before using objective results
+        // Recheck deterministic partitioning before using matching results
         // computed during candidate evaluation. A mismatch indicates a broken
         // context/test invariant and cannot safely build children.
         if (actual_left != best->left_samples || actual_right != best->right_samples) {

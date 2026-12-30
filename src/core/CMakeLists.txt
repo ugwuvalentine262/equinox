@@ -43,14 +43,14 @@ add_library(equinox-core STATIC
     # Learner
     # ------------------------------------------------------------------------
     # The learner's context and node traversal build candidate splits. The
-    # objective files score assignments, while leafs/tree assemble the
+    # goal-matching files score assignments, while leafs/tree assemble the
     # terminal predictions and complete model. `test.cpp` implements the
     # learner's testing/evaluation support.
     learner/context.cpp
     learner/nodes.cpp
     learner/leafs.cpp
-    learner/objective.cpp
-    learner/objective_utils.cpp
+    learner/goal_matching.cpp
+    learner/goal_matching_utils.cpp
     learner/tree.cpp
     learner/boost.cpp
     learner/test.cpp
@@ -78,7 +78,7 @@ add_library(equinox-core STATIC
     include/tree.hpp
     include/boost.hpp
     include/learner/nodes.hpp
-    include/learner/objective.hpp
+    include/learner/goal_matching.hpp
     include/learner/leafs.hpp
     include/learner/tree.hpp
     include/learner/boost.hpp
@@ -94,7 +94,7 @@ add_library(equinox-core STATIC
     # These headers are included by core implementation files but are not
     # part of the public include tree. They are listed for IDE organization.
     learner/context.hpp
-    learner/objective_utils.hpp
+    learner/goal_matching_utils.hpp
     learner/test.hpp
     picosha2.h
 )

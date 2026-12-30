@@ -1,8 +1,8 @@
 // =========================================================================
-// objective_utils.hpp (PRIVATE: learner implementation helper)
+// goal_matching_utils.hpp (PRIVATE: learner implementation helper)
 // =========================================================================
 //
-// Builds the objective matrix for one branch while evaluating a candidate
+// Builds the goal-matching matrix for one branch while evaluating a candidate
 // split. Terminal leaf evaluation consumes the result saved from that split
 // and does not build another matrix. Keeping matrix construction in one
 // helper prevents branch scoring from disagreeing about row indexes, sample
@@ -34,23 +34,23 @@
 // helper sorts a local copy and does not modify `samples`. An empty `samples`
 // list returns a matrix with zero rows. An empty derived-concept list also
 // returns zero rows. This file declares only; implementation belongs in
-// objective_utils.cpp.
+// goal_matching_utils.cpp.
 // =========================================================================
 
-#ifndef EQUINOX_LEARNER_OBJECTIVE_UTILS_HPP
-#define EQUINOX_LEARNER_OBJECTIVE_UTILS_HPP
+#ifndef EQUINOX_LEARNER_GOAL_MATCHING_UTILS_HPP
+#define EQUINOX_LEARNER_GOAL_MATCHING_UTILS_HPP
 
 #include <vector>
 
 #include <dataset.hpp>
-#include <learner/objective.hpp>
+#include <learner/goal_matching.hpp>
 #include <learner/leafs.hpp>  // sample_indexes, weights
 
 #include "context.hpp"
 
 namespace equinox::learner {
 
-objective::matrix make_objective_matrix(
+goal_matching::matrix make_goal_matching_matrix(
     const equinox::dataset& data,
     const equinox::goal_concept_vector& goal_concepts,
     const weights& sample_weights,
@@ -59,4 +59,4 @@ objective::matrix make_objective_matrix(
 
 } // namespace equinox::learner
 
-#endif // EQUINOX_LEARNER_OBJECTIVE_UTILS_HPP
+#endif // EQUINOX_LEARNER_GOAL_MATCHING_UTILS_HPP

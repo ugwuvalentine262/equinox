@@ -1,5 +1,5 @@
 // ============================================================================
-// objective_utils.cpp
+// goal_matching_utils.cpp
 // ============================================================================
 //
 // Shared matrix construction for candidate-split scoring. Each matrix cell
@@ -10,7 +10,7 @@
 // here directly to the leaf learner, which does not rebuild it.
 // ============================================================================
 
-#include "objective_utils.hpp"
+#include "goal_matching_utils.hpp"
 
 #include <algorithm> // std::binary_search, std::sort
 #include <cstddef>   // std::size_t
@@ -21,7 +21,7 @@
 
 namespace equinox::learner {
 
-objective::matrix make_objective_matrix(
+goal_matching::matrix make_goal_matching_matrix(
     const equinox::dataset& data,
     const equinox::goal_concept_vector& goal_concepts,
     const weights& sample_weights,
@@ -45,11 +45,11 @@ objective::matrix make_objective_matrix(
 
     // Allocate every row with the same number of goal-position columns.
     // This produces a rectangular matrix even when some cells remain empty.
-    objective::matrix cells(row_count,
-                            std::vector<objective::set>(column_count));
+    goal_matching::matrix cells(
+        row_count, std::vector<goal_matching::set>(column_count));
 
     // Sort a local copy so every cell is emitted in the order required by the
-    // objective solver. The branch list itself is kept unchanged for the
+    // goal-matching solver. The branch list itself is kept unchanged for the
     // recursive tree algorithm.
     sample_indexes ordered_samples = samples;
     std::sort(ordered_samples.begin(), ordered_samples.end());
@@ -84,7 +84,7 @@ objective::matrix make_objective_matrix(
                     continue;
                 }
 
-                // A zero training weight carries no objective evidence and
+                // A zero training weight carries no matching-score evidence and
                 // is omitted. Dividing by overlap size makes a sample's
                 // contribution smaller when that row/column binding permits
                 // more candidate constants.
@@ -93,7 +93,7 @@ objective::matrix make_objective_matrix(
                     static_cast<double>(overlap.size());
                 if (cell_score > 0.0 && std::isfinite(cell_score)) {
                     cells[row][column].push_back(
-                        objective::element{sample_index, cell_score});
+                        goal_matching::element{sample_index, cell_score});
                 }
             }
         }

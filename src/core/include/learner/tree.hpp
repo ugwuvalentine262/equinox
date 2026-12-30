@@ -15,10 +15,10 @@
 // The dataset and the weights are held by CONSTANT REFERENCE: they are not
 // copied and the learner never modifies them. The hyperparameters are held the
 // same way. The node, branch-scoring, and terminal-leaf contracts are
-// specified below and in nodes.hpp, leafs.hpp, and objective.hpp.
+// specified below and in nodes.hpp, leafs.hpp, and goal_matching.hpp.
 //
 // The implementation contracts are in the comments below, nodes.hpp,
-// leafs.hpp, objective.hpp and the private objective_utils.hpp.
+// leafs.hpp, goal_matching.hpp and the private goal_matching_utils.hpp.
 // =========================================================================
 
 #ifndef EQUINOX_LEARNER_TREE_HPP
@@ -139,9 +139,9 @@ public:
     //   3. Construct learner::nodes with dataset_, weights_, the
     //      nodes::hyperparams base, and a reference to the leaf helper. The
     //      nodes learner reads goal_concepts from that helper when building
-    //      objective matrices. For each terminal branch, the nodes
+    //      goal-matching matrices. For each terminal branch, the nodes
     //      learner calls leaf_helper.add_leaf(contexts, matching), passing
-    //      the contexts and objective result inherited from the branch
+    //      the contexts and matching result inherited from the branch
     //      search. It returns that optional index to the node learner, which
     //      writes a valid or invalid terminal node accordingly.
     //   4. Call nodes_learner.learn(static_cast<nodes::report&>(_report)) to

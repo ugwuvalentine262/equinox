@@ -22,7 +22,7 @@
 #include <vector>     // std::vector
 
 #include <leafs.hpp>  // equinox::leafs, equinox::goal_concept_vector
-#include <learner/objective.hpp> // objective::result from split evaluation
+#include <learner/goal_matching.hpp> // goal_matching::result from split evaluation
 
 // Forward declaration: only references to a dataset are used here.
 // leafs.cpp must include <dataset.hpp> to read it.
@@ -38,7 +38,7 @@ using sample_indexes = std::vector<std::uint32_t>;
 
 // Per-sample training weights. Entry i is the weight of dataset sample i.
 // The tree learner supplies one value per sample; weights are non-negative
-// and sum to 1.0. These are the scores stored in objective matrix records.
+// and sum to 1.0. These are the scores stored in goal-matching matrix records.
 using weights = std::vector<double>;
 
 class leafs {
@@ -69,7 +69,7 @@ public:
 
         // Number of distinct training samples in the common sets of the
         // tree's valid leaves. A sample reaches exactly one terminal branch,
-        // so the objective common sets from different leaves cannot overlap.
+        // so the matching common sets from different leaves cannot overlap.
         std::size_t correct_count = 0;
     };
 
@@ -95,13 +95,13 @@ public:
     leafs(const equinox::dataset&, const hyperparams&,
           report&, equinox::leafs&&) = delete;
 
-    // Consumes the objective result already computed for one terminal branch
+    // Consumes the goal-matching result already computed for one terminal branch
     // and, if it has a valid complete binding, appends that leaf to the
     // destination bound to this learner. It does not build a matrix or call
-    // objective::solve.
+    // goal_matching::solve.
     //
     // `contexts[i]` is the path context for dataset sample i. Samples in the
-    // objective's common set reached this leaf, and row i in the objective
+    // matching's common set reached this leaf, and row i in the goal-matching
     // matrix means derived_concepts[i] in each of their contexts.
     // destination_ was constructed with hyperparams_.goal_concepts and is
     // owned by learner::tree. This helper keeps a reference to it so the node
@@ -121,12 +121,12 @@ public:
     // These report changes happen only after the model leaf is appended.
     std::optional<std::uint32_t> add_leaf(
         const std::vector<context>& contexts,
-        const objective::result& matching);
+        const goal_matching::result& matching);
 
 private:
     // nodes already owns a reference to this learner so it can delegate
     // terminal leaves directly. Friendship lets it read the goal-concept
-    // configuration needed to build objective matrices, avoiding a second
+    // configuration needed to build goal-matching matrices, avoiding a second
     // copy or parallel reference in the nodes learner.
     friend class nodes;
 
