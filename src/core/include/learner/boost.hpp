@@ -146,15 +146,15 @@ public:
         // ensemble is GREATER THAN this value; a similarity equal to it is
         // allowed. It is not passed to the tree learner.
         //
-        // The similarity of two trees is measured on the samples they
-        // classify correctly, A and B being the two
-        // equinox::learner::tree::report::correct_samples:
+        // The similarity of two trees is measured on the dataset indexes
+        // each standalone tree predicts correctly:
         //
         //     similarity = |A intersect B| / max(|A|, |B|)
         //
-        // It is in [0, 1]. Both lists are sorted with no duplicates, so the
-        // intersection can be counted in one pass. The longer list is never
-        // empty here, because min_correct > 0 is checked first.
+        // It is in [0, 1]. Boosting computes these sorted, duplicate-free
+        // index lists directly from each tree's predictions; they are kept
+        // internally and do not appear in the public tree report. Two empty
+        // lists have similarity zero.
         //
         // Range: (0, 1]. NaN and infinity are invalid.
         // Default: 0.7. With 1.0, no tree is ever rejected for similarity.

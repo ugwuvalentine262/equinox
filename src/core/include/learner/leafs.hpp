@@ -62,53 +62,15 @@ public:
         hyperparams() = default;
     };
 
-    // Tree-level report fields accumulated as valid leaves are added.
+    // Tree-level counts accumulated as valid leaves are added.
     struct report {
-        // Number of leafs of the tree.
+        // Number of valid leaves stored in the tree model.
         std::size_t leaf_count = 0;
 
-        // Samples for which the tree gave at least one prediction.
-        std::size_t classified_count = 0;
-
-        // Samples whose goal is among the tops of the result.
+        // Number of distinct training samples in the common sets of the
+        // tree's valid leaves. A sample reaches exactly one terminal branch,
+        // so the objective common sets from different leaves cannot overlap.
         std::size_t correct_count = 0;
-
-        // Indexes of the correct samples, sorted ascending, no duplicates.
-        sample_indexes correct_samples;
-
-        // Certainty of the correct samples / certainty of the classified
-        // samples, in [0, 1]. 0 if classified_count is 0.
-        double precision = 0;
-    };
-
-    // Running values accumulated across the valid leaves of one tree.
-    // learner::tree creates one object before visiting terminal nodes and
-    // passes the same object to every add_leaf() call. add_leaf() stages the
-    // values for a candidate leaf locally; only after a valid leaf has been
-    // appended does it merge them into this accumulator and copy the public
-    // totals into the report reference owned by learner::leafs. Invalid leafs
-    // leave both objects unchanged.
-    struct accumulation {
-        // Distinct branch samples for which at least one prediction is
-        // produced by this leaf's complete binding. A sample is counted once
-        // even if it matches several bound goals.
-        std::size_t classified_count = 0;
-
-        // Distinct classified samples whose complete goal is in the leaf's
-        // common objective intersection.
-        std::size_t correct_count = 0;
-
-        // Dataset indexes of correct samples accumulated so far. Valid leaves
-        // partition training samples, so there are no duplicates; sort once
-        // after every leaf has been visited.
-        sample_indexes correct_samples;
-
-        // Certainty denominators/numerators used to compute tree-level
-        // precision as correct_certainty / classified_certainty. The report
-        // stores only the final ratio, so these totals are merged as each
-        // valid leaf is appended.
-        double classified_certainty = 0.0;
-        double correct_certainty = 0.0;
     };
 
     // Binds the learner to its inputs. Nothing is copied, read or checked,
@@ -133,50 +95,28 @@ public:
     // and, if it has a valid complete binding, appends that leaf to
     // `destination`. It does not build a matrix or call objective::solve.
     //
-    // `samples` contains the dataset indexes that reached this node.
-    // `contexts[i]` is the path context for dataset sample i. Contexts for the
-    // branch samples have aligned derived_concepts indexes: row i in the
-    // objective matrix means derived_concepts[i] in every such context.
+    // `contexts[i]` is the path context for dataset sample i. Samples in the
+    // objective's common set reached this leaf, and row i in the objective
+    // matrix means derived_concepts[i] in each of their contexts.
     // `destination` was constructed with hyperparams_.goal_concepts and is
     // owned by learner::tree, not by this helper.
     //
     // `matching` is the result solved for this branch by its parent while
-    // evaluating a split. Its selected_cells are matrix row/column
-    // coordinates. Convert them to bindings by setting bindings[column] to
-    // the selected row. A binding is valid only when matching.k equals the
-    // full data_.goal_arity() AND matching.common_elements is non-empty. A
-    // partial selection or empty common set is invalid: return nullopt and do
-    // not append anything. Otherwise append one leaf and return its zero-based
-    // index in `destination`.
+    // evaluating a split. Each selected coordinate is {row, column}: the
+    // column is a goal tuple position, and the row is a derived-concept
+    // index. Therefore bindings[column] is set to row.
     //
-    // `score` is the exact branch objective score computed with `matching`.
-    // It is passed for context and consistency; it is NOT automatically the
-    // model leaf's prediction score. The latter has a separate, still-open
-    // formula below.
-    //
-    // IMPORTANT: the formula/utility that converts a valid binding and its
-    // common samples into the model's stored leaf score has NOT BEEN DEFINED.
-    // equinox::leafs::add_ requires a score in (0, 1]. Do not invent or
-    // duplicate a formula here; that score rule must be specified before this
-    // method can be implemented. Until then, binding validity is defined by
-    // objective.hpp and objective_utils.hpp, but score production remains
-    // open.
-    //
-    // `_accumulation` is the tree's running accumulator. After deriving the
-    // complete binding and leaf score, compute this leaf's classified sample
-    // set (samples that match at least one bound goal) and correct sample set
-    // (the objective common_elements). Stage their counts and certainty sums
-    // locally. If the leaf is invalid or cannot be appended, neither the
-    // accumulator nor the tree report changes. Once append succeeds, merge
-    // the staged values into `_accumulation`, increment leaf_count, and copy
-    // cumulative counts, correct indexes and precision into report_.
+    // A binding is valid only when matching.k equals the full goal arity and
+    // matching.common_elements is non-empty. Otherwise return nullopt without
+    // modifying the destination or report. For a valid binding, the stored
+    // leaf score is the arithmetic mean of dataset certainties for the sample
+    // indexes in matching.common_elements. The correct_count increases by
+    // the number of those distinct samples, and leaf_count increases by one.
+    // These report changes happen only after the model leaf is appended.
     std::optional<std::uint32_t> add_leaf(
         equinox::leafs& destination,
-        const sample_indexes& samples,
         const std::vector<context>& contexts,
-        const objective::result& matching,
-        double score,
-        accumulation& _accumulation);
+        const objective::result& matching);
 
 private:
     // The training samples. Not owned.

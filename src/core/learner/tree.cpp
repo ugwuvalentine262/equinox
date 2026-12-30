@@ -8,7 +8,6 @@
 // whole tree.
 // ============================================================================
 
-#include <algorithm>   // std::sort
 #include <exception>   // std::exception
 #include <functional>  // std::function callback type
 #include <iostream>    // std::clog
@@ -35,8 +34,8 @@ tree::tree(const equinox::dataset& data,
 // Report ownership is split by the helper APIs: nodes::learn updates only
 // the nodes::report base, while learner::leafs holds a reference to the
 // leafs::report base and updates that report only after successfully adding a
-// valid leaf. The one accumulation object below is shared by all terminal
-// callbacks so leaf precision is computed across the whole tree.
+// valid leaf. The leaf report contains only counts; boosting evaluates
+// predictions separately when it needs ensemble accuracy or precision.
 equinox::tree tree::learn(report& _report) const {
     try {
         // A report supplied for reuse must not retain counts from an earlier
@@ -47,7 +46,8 @@ equinox::tree tree::learn(report& _report) const {
         // vector with a different length from the target tuple cannot represent
         // every target position, so reject it before creating any leaf records.
         if (!dataset_ ||
-            hyperparams_.goal_concepts.size() != dataset_.goal_arity()) {
+            hyperparams_.goal_concepts.size() !=
+                static_cast<std::size_t>(dataset_.goal_arity())) {
             return {};
         }
 
@@ -59,26 +59,17 @@ equinox::tree tree::learn(report& _report) const {
             static_cast<const leafs::hyperparams&>(hyperparams_),
             static_cast<leafs::report&>(_report));
 
-        // This state is cumulative for all valid leaf additions. add_leaf stages
-        // a candidate leaf's metric contributions separately and merges them
-        // here, and into the report, only after the leaf append succeeds.
-        leafs::accumulation leaf_totals;
-
         // nodes::learn invokes this callback exactly when it finalizes a
-        // terminal node. The callback forwards the inherited matching and score
-        // produced by the parent split; it does not rebuild or solve an objective
-        // matrix. The same accumulator is reused throughout the traversal.
+        // terminal node. The leaf helper consumes the inherited objective
+        // result and contexts. The branch sample list and objective score are
+        // not callback inputs: common_elements supplies the correct samples, and
+        // mean dataset certainty supplies the stored leaf score.
         nodes::leaf_callback on_leaf =
-            [&](const sample_indexes& samples,
-                const std::vector<context>& contexts,
-                const objective::result& matching,
-                double score) {
+            [&](const std::vector<context>& contexts,
+                const objective::result& matching) {
                 return leaf_helper.add_leaf(leaf_destination,
-                                            samples,
                                             contexts,
-                                            matching,
-                                            score,
-                                            leaf_totals);
+                                            matching);
             };
 
         // Train the packed node stream. Pass only the nodes report base so the
@@ -90,12 +81,6 @@ equinox::tree tree::learn(report& _report) const {
             std::move(on_leaf));
         equinox::nodes learned_nodes =
             node_helper.learn(static_cast<nodes::report&>(_report));
-
-        // Leaf callbacks occur during recursive traversal, so their correct
-        // sample indexes need not be in dataset order. The report contract keeps
-        // this list sorted and unique for consumers such as the boosting learner.
-        std::sort(_report.correct_samples.begin(),
-                  _report.correct_samples.end());
 
         // The model constructor performs the model's semantic validation and
         // leaves an empty model on failure. In that case its report must also be

@@ -240,7 +240,7 @@ bool boost::read(std::istream& in) {
         // comes from a corrupt record, or from one written with the other
         // byte order, whose small count reads here as an enormous number. The
         // message names both, because the two cannot be told apart here.
-        if (count > loaded.max_size()) {
+        if (count > static_cast<std::uint64_t>(loaded.max_size())) {
             std::clog << "boost::read: tree count is too large (corrupt "
                          "record, or endianness mismatch)\n";
             return false;

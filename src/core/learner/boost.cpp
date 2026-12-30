@@ -114,7 +114,8 @@ std::uint32_t read_integer(const json& value, const std::string& name,
 
     // Both bounds are inclusive.
     if (number < minimum ||
-        number > std::numeric_limits<std::uint32_t>::max()) {
+        number > static_cast<std::uint64_t>(
+                     std::numeric_limits<std::uint32_t>::max())) {
         throw validation_error(name + ": out of range");
     }
 
@@ -180,7 +181,7 @@ boost::hyperparams::test_budget_list read_test_budgets(const json& value) {
     for (const json& element : value) {
         // Size 2, together with the two required() calls below, means the
         // element has exactly these two fields and nothing else.
-        if (!element.is_object() || element.size() != 2) {
+        if (!element.is_object() || element.size() != std::size_t{2}) {
             throw validation_error(
                 "test_budgets: each element must be an object with exactly "
                 "\"complexity\" and \"attempts\"");
@@ -262,17 +263,38 @@ double similarity(const equinox::learner::sample_indexes& a,
 // ----------------------------------------------------------------------------
 // too_similar
 //
-// True if `candidate` exceeds `limit` in similarity with ANY accepted tree.
+// True if the candidate's correctly predicted sample indexes exceed `limit`
+// in similarity with ANY accepted tree's corresponding index set.
 // ----------------------------------------------------------------------------
 bool too_similar(
-    const equinox::learner::tree::report& candidate,
-    const std::vector<equinox::learner::tree::report>& accepted, double limit) {
+    const equinox::learner::sample_indexes& candidate,
+    const std::vector<equinox::learner::sample_indexes>& accepted,
+    double limit) {
     return std::any_of(
         accepted.begin(), accepted.end(),
-        [&](const equinox::learner::tree::report& other) {
-            return similarity(candidate.correct_samples,
-                              other.correct_samples) > limit;
+        [&](const equinox::learner::sample_indexes& other) {
+            return similarity(candidate, other) > limit;
         });
+}
+
+// Returns the dataset indexes that one standalone tree predicts correctly.
+// Tree reports intentionally contain only counts, so boosting computes the
+// sample set needed for similarity from the model's actual predictions rather
+// than storing that set in the public report. The index order is ascending
+// because the dataset is visited from zero upward, as required by similarity.
+equinox::learner::sample_indexes correctly_predicted_samples(
+    const equinox::dataset& data,
+    const equinox::tree& model,
+    const equinox::thinker::tree::hyperparams& settings) {
+    const equinox::thinker::tree predictor(model, settings);
+    equinox::learner::sample_indexes result;
+    result.reserve(data.size());
+    for (std::size_t i = 0; i < data.size(); ++i) {
+        if (predictor.think(data[i].state).is_top({data[i].goal})) {
+            result.push_back(static_cast<std::uint32_t>(i));
+        }
+    }
+    return result;
 }
 
 // ----------------------------------------------------------------------------
@@ -542,8 +564,14 @@ equinox::boost boost::learn(report& _report) {
     equinox::thinker::tree::hyperparams prediction_settings;
     prediction_settings.goal_id = dataset_.goal_id();
 
+    // Similarity needs the indexes each standalone tree gets right. Keep
+    // those working sets private to boosting; the public tree reports retain
+    // only their documented leaf and correct counts.
+    std::vector<equinox::learner::sample_indexes> accepted_correct_samples;
+
     // Only accepted trees count towards max_population.
-    while (model.ensemble_.size() < hyperparams_.max_population) {
+    while (model.ensemble_.size() <
+           static_cast<std::size_t>(hyperparams_.max_population)) {
         // 5a. Train one tree on the current weights. learn() fills
         // tree_report and returns the tree.
         equinox::learner::tree::report tree_report;
@@ -557,10 +585,15 @@ equinox::boost boost::learn(report& _report) {
             break;
         }
 
+        // Compute this before acceptance because the same set is used both
+        // for duplicate-tree rejection and, if accepted, later comparisons.
+        const equinox::learner::sample_indexes stage_correct_samples =
+            correctly_predicted_samples(dataset_, stage, prediction_settings);
+
         // 5c. A tree that gets too few samples right, or that gets mostly
         // the same samples right as an accepted tree, is rejected.
         if (tree_report.correct_count < hyperparams_.min_correct ||
-            too_similar(tree_report, _report.tree_reports,
+            too_similar(stage_correct_samples, accepted_correct_samples,
                         hyperparams_.max_similarity)) {
             // The total for the report is never reset.
             ++_report.rejections;
@@ -578,6 +611,7 @@ equinox::boost boost::learn(report& _report) {
         // 5d. Keep the tree and its report. Both lists grow together.
         model.ensemble_.push_back(std::move(stage));
         _report.tree_reports.push_back(std::move(tree_report));
+        accepted_correct_samples.push_back(stage_correct_samples);
 
         // 5e. Evaluate the whole ensemble.
 

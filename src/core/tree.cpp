@@ -220,7 +220,8 @@ void tree::validate_() const {
     if (nodes_.bytes_.empty()) {
         throw validation_error("tree has an empty node stream");
     }
-    if (nodes_.bytes_.size() > (std::uint64_t{1} << 29)) {
+    if (static_cast<std::uint64_t>(nodes_.bytes_.size()) >
+        (std::uint64_t{1} << 29)) {
         throw validation_error("node stream exceeds the 32-bit bit-position limit");
     }
     if (leafs_.scores_.empty()) {
@@ -543,9 +544,12 @@ bool tree::write(std::ostream& out) const {
         // The wire length is uint64. A std::string cannot normally exceed
         // that on supported targets, but check before converting so the
         // record never advertises a truncated payload length.
-        if (payload.size() > std::numeric_limits<std::uint64_t>::max()) {
-            log_error("tree::write", "tree payload is too large");
-            return false;
+        if constexpr (sizeof(std::size_t) > sizeof(std::uint64_t)) {
+            if (payload.size() > static_cast<std::size_t>(
+                                     std::numeric_limits<std::uint64_t>::max())) {
+                log_error("tree::write", "tree payload is too large");
+                return false;
+            }
         }
         const std::uint64_t payload_size =
             static_cast<std::uint64_t>(payload.size());
@@ -654,7 +658,8 @@ bool tree::read(std::istream& in, bool& magic_read) {
             log_error("tree::read", "truncated payload size");
             return false;
         }
-        if (payload_size_wire > std::numeric_limits<std::size_t>::max()) {
+        if (payload_size_wire > static_cast<std::uint64_t>(
+                                    std::numeric_limits<std::size_t>::max())) {
             log_error("tree::read", "payload size does not fit in memory index type");
             return false;
         }

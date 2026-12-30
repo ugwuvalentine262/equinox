@@ -122,12 +122,10 @@ public:
     };
 
     // Called once for every terminal node, when it is not split further.
-    //     samples   the samples that reached the node.
-    //     contexts  one per dataset sample, indexed by sample index. Only
-    //               the entries named in `samples` describe this node.
+    //     contexts  one per dataset sample, indexed by sample index. The
+    //               samples in matching.common_elements reached this node.
     //     matching  objective result computed for this branch when its
     //               parent split was evaluated (empty/no solution at root).
-    //     score     this branch's score from that same parent split; root is 0.
     // Returns the index of the valid leaf just added, or nullopt when the
     // inherited matching is incomplete or its common sample set is empty.
     // The callback must use the supplied matching and must NOT solve the
@@ -135,10 +133,8 @@ public:
     // index; nullopt writes an invalid leaf node and adds no leaf record. Do
     // not keep references to arguments after returning.
     using leaf_callback = std::function<std::optional<std::uint32_t>(
-        const sample_indexes& samples,
         const std::vector<context>& contexts,
-        const objective::result& matching,
-        double score)>;
+        const objective::result& matching)>;
 
     // Binds the learner to its training inputs. Nothing is copied or
     // checked, so all three arguments must outlive this object.
@@ -217,12 +213,11 @@ public:
     //      positions. The recursive helper returns the first free bit
     //      after its complete subtree, so siblings and ancestors never
     //      overlap. Write the parent after both child positions are known.
-    //   6. For a terminal node, always call
-    //      on_leaf_(samples, contexts, matching, score). The callback uses
-    //      this already-solved branch result; it never rebuilds the matrix
-    //      or calls objective::solve. If it returns an index, write a valid
-    //      leaf node with that index. If it returns nullopt, write an invalid
-    //      leaf node with index 0.
+    //   6. For a terminal node, always call on_leaf_(contexts, matching). The
+    //      callback uses this already-solved branch result; it never rebuilds
+    //      the matrix or calls objective::solve. If it returns an index, write
+    //      a valid leaf node with that index. If it returns nullopt, write an
+    //      invalid leaf node with index 0.
     //
     // What the implementation must respect:
     //   * Build into a LOCAL variable, `equinox::nodes result;`, and return

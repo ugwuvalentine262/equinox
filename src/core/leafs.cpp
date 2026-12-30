@@ -169,7 +169,7 @@ bool leafs::write(std::ostream& out) const {
 
         // A leaf index is 32-bit. `count == 2^32` is still valid because its
         // final index is 2^32 - 1; larger counts cannot be named by a node.
-        if (scores_.size() > kMaximumLeafCount ||
+        if (static_cast<std::uint64_t>(scores_.size()) > kMaximumLeafCount ||
             scores_.size() > std::numeric_limits<std::size_t>::max() /
                                  (goal_concepts_.empty() ? 1 : goal_concepts_.size())) {
             return false;
@@ -227,7 +227,8 @@ bool leafs::read(std::istream& in) {
         // conditions are checked before resize().
         std::uint64_t arity_wire = 0;
         if (!read_scalar(in, arity_wire) ||
-            arity_wire > std::numeric_limits<std::size_t>::max()) {
+            arity_wire > static_cast<std::uint64_t>(
+                             std::numeric_limits<std::size_t>::max())) {
             return false;
         }
 
@@ -247,7 +248,8 @@ bool leafs::read(std::istream& in) {
         std::uint64_t count_wire = 0;
         if (!read_scalar(in, count_wire) ||
             count_wire > kMaximumLeafCount ||
-            count_wire > std::numeric_limits<std::size_t>::max()) {
+            count_wire > static_cast<std::uint64_t>(
+                             std::numeric_limits<std::size_t>::max())) {
             return false;
         }
 
@@ -260,7 +262,8 @@ bool leafs::read(std::istream& in) {
             return false;
         }
         const std::uint64_t binding_count_wire = count_wire * arity_wire;
-        if (binding_count_wire > std::numeric_limits<std::size_t>::max()) {
+        if (binding_count_wire > static_cast<std::uint64_t>(
+                                     std::numeric_limits<std::size_t>::max())) {
             return false;
         }
         const std::size_t binding_count =

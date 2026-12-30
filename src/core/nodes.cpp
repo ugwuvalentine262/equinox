@@ -128,7 +128,8 @@ bool nodes::empty() const noexcept {
 // header.
 bool nodes::write(std::ostream& out) const {
     try {
-        if (bytes_.size() > kMaximumStreamBytes) {
+        if (static_cast<std::uint64_t>(bytes_.size()) >
+            kMaximumStreamBytes) {
             return false;
         }
 
@@ -197,7 +198,8 @@ bool nodes::read(std::istream& in) {
         in.read(reinterpret_cast<char*>(&byte_count),
                 static_cast<std::streamsize>(sizeof(byte_count)));
         if (!in || byte_count > kMaximumStreamBytes ||
-            byte_count > std::numeric_limits<std::size_t>::max()) {
+            byte_count > static_cast<std::uint64_t>(
+                             std::numeric_limits<std::size_t>::max())) {
             return false;
         }
 
@@ -250,7 +252,8 @@ bool nodes::read_bits_(std::uint64_t& position,
                        unsigned width,
                        std::uint32_t& value) const noexcept {
     if (width == 0 || width > 32 ||
-        bytes_.size() > std::numeric_limits<std::uint64_t>::max() / 8) {
+        static_cast<std::uint64_t>(bytes_.size()) >
+            std::numeric_limits<std::uint64_t>::max() / 8) {
         return false;
     }
 

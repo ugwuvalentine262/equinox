@@ -184,8 +184,10 @@ bool evaluate_candidate(split_candidate& candidate,
     // supplies a zero minimum. A candidate that sends everything one way is
     // not a split.
     if (candidate.left_samples.empty() || candidate.right_samples.empty() ||
-        candidate.left_samples.size() < min_samples_leaf ||
-        candidate.right_samples.size() < min_samples_leaf) {
+        candidate.left_samples.size() <
+            static_cast<std::size_t>(min_samples_leaf) ||
+        candidate.right_samples.size() <
+            static_cast<std::size_t>(min_samples_leaf)) {
         return false;
     }
 
@@ -242,7 +244,8 @@ equinox::nodes nodes::learn(report& _report) {
 
     // The sample index stored in objective records and leaf bindings is
     // uint32_t. Reject a dataset whose last sample cannot be named.
-    if (data_.size() - 1 > std::numeric_limits<std::uint32_t>::max()) {
+    if (data_.size() - 1 > static_cast<std::size_t>(
+                                std::numeric_limits<std::uint32_t>::max())) {
         throw std::length_error("dataset has more samples than 32-bit indexes can name");
     }
 
@@ -278,7 +281,8 @@ equinox::nodes nodes::learn(report& _report) {
         // Ties keep the first candidate because replacement below is strict.
         std::optional<split_candidate> best;
 
-        if (samples.size() >= hyperparams_.min_samples_split) {
+        if (samples.size() >= static_cast<std::size_t>(
+                                  hyperparams_.min_samples_split)) {
             for (const hyperparams::test_budget& budget :
                  hyperparams_.test_budgets) {
                 for (std::uint32_t attempt = 0;
@@ -329,7 +333,7 @@ equinox::nodes nodes::learn(report& _report) {
 
         if (!best || (!improves_score && !extends_partial_binding)) {
             const std::optional<std::uint32_t> leaf_index = on_leaf_(
-                samples, contexts, inherited_matching, inherited_score);
+                contexts, inherited_matching);
 
             if (leaf_index.has_value()) {
                 require_node_range(position,

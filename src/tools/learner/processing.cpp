@@ -252,7 +252,6 @@ std::string format_report(const learner_type::report* training,
         write_list(out, training->tree_reports, 8, [](const auto& t) {
             return "{\"nodes\": " + number(t.node_count) +
                    ", \"leafs\": " + number(t.leaf_count) +
-                   ", \"precision\": " + number(t.precision) +
                    ", \"correct\": " + number(t.correct_count) + "}";
         });
 
@@ -292,7 +291,8 @@ bool train_model(const dataset& samples, const hyperparameters& parameters,
     //
     // An empty dataset has no arity (goal_arity() is 0), so it is skipped
     // here and left for the learner to refuse below.
-    if (samples && parameters.goal_concepts.size() != samples.goal_arity()) {
+    if (samples && parameters.goal_concepts.size() !=
+                       static_cast<std::size_t>(samples.goal_arity())) {
         std::cerr << "goal_concepts has " << parameters.goal_concepts.size()
                   << " entries, but the dataset's goal arity is "
                   << samples.goal_arity() << '\n';

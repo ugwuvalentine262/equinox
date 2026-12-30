@@ -249,7 +249,9 @@ public:
             open_.erase(h.transfer_id);
 
             // Table full? Make room by discarding the stalest transfer.
-            if (open_.size() >= max_open_) evict_stalest();
+            if (open_.size() >= static_cast<std::size_t>(max_open_)) {
+                evict_stalest();
+            }
 
             transfer& fresh = open_[h.transfer_id];
             fresh.count = h.count;
@@ -295,7 +297,8 @@ public:
         std::string whole = std::move(t.buffer);  // move = steal the buffer, no copy
         const std::uint32_t expected_crc = t.crc;
         open_.erase(found);                       // the transfer is finished
-        if (whole.size() != h.total_size || crc32(whole) != expected_crc) {
+        if (static_cast<std::uint64_t>(whole.size()) != h.total_size ||
+            crc32(whole) != expected_crc) {
             std::cerr << "transfer dropped: final size or checksum mismatch\n";
             return std::nullopt;
         }

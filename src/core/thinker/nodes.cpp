@@ -36,7 +36,7 @@ bool nodes::read_field_(std::uint64_t& position,
     // stream format is bounded to 2^32 bits, but a malformed in-memory model
     // still must not make this arithmetic wrap.
     if (width == 0 || width > 32 ||
-        model_.bytes_.size() >
+        static_cast<std::uint64_t>(model_.bytes_.size()) >
             std::numeric_limits<std::uint64_t>::max() / 8) {
         return false;
     }
@@ -83,7 +83,8 @@ bool nodes::evaluate_test_(context& working,
     const auto can_append_derived = [](std::size_t size) {
         // Existing indexes are encoded in 16 bits: index 65535 is valid, so
         // a vector may grow from 65535 to 65536 entries, but no further.
-        return size <= std::numeric_limits<std::uint16_t>::max();
+        return size <= static_cast<std::uint64_t>(
+                           std::numeric_limits<std::uint16_t>::max());
     };
 
     equinox::state::arg_vector running;
@@ -259,7 +260,8 @@ nodes::result nodes::think(const equinox::state& input_state) const {
     for (;;) {
         // Child positions are 32-bit fields. Reject a cycle so malformed
         // model data cannot trap inference in an endless traversal.
-        if (position > std::numeric_limits<std::uint32_t>::max() ||
+        if (position > static_cast<std::uint64_t>(
+                           std::numeric_limits<std::uint32_t>::max()) ||
             !visited_positions.insert(static_cast<std::uint32_t>(position)).second) {
             return answer;
         }

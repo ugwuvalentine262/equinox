@@ -104,7 +104,7 @@ bool pattern::operator<(const pattern& other) const noexcept {
 bool pattern::matches(
     const std::vector<std::uint32_t>& tuple) const noexcept {
     for (const binding& required : bindings) {
-        if (required.index >= tuple.size() ||
+        if (static_cast<std::size_t>(required.index) >= tuple.size() ||
             tuple[required.index] != required.constant) {
             return false;
         }
@@ -173,7 +173,8 @@ leafs::result leafs::think(const equinox::state& input_state,
     // truncating it if a model was assembled outside the normal reader. The
     // default result (including arity zero) marks this malformed case.
     if (model_.goal_concepts_.size() >
-        std::numeric_limits<std::uint32_t>::max()) {
+        static_cast<std::size_t>(
+            std::numeric_limits<std::uint32_t>::max())) {
         return answer;
     }
     answer.arity = static_cast<std::uint32_t>(model_.goal_concepts_.size());

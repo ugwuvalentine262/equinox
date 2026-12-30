@@ -383,7 +383,7 @@ enum class publish_result {
 // Every other failure (a real connection problem) is reported as `failed`.
 publish_result publish_model(natsConnection* connection, const std::string& subject,
                              const std::string& message, std::uint64_t max_model_bytes) {
-    if (message.size() > max_model_bytes) {
+    if (static_cast<std::uint64_t>(message.size()) > max_model_bytes) {
         std::cerr << "trained model message is " << message.size()
                   << " bytes but at most " << max_model_bytes
                   << " bytes are allowed; the model was NOT published\n";

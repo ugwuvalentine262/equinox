@@ -135,41 +135,35 @@ public:
     //   2. Construct a local equinox::leafs destination using
     //      hyperparams_.goal_concepts. Construct a learner::leafs helper
     //      bound to dataset_, weights_, hyperparams_ and
-    //      static_cast<leafs::report&>(_report). Create one
-    //      leafs::accumulation accumulator for this tree.
+    //      static_cast<leafs::report&>(_report).
     //   3. Construct learner::nodes with dataset_, weights_, hyperparams_,
     //      and a callback capturing the destination and leaf helper. For each
-    //      terminal branch, pass the same accumulator by reference to
-    //      add_leaf(). It persists across callback calls and is initialized
-    //      once before tree construction.
-    //      The callback calls leaf_helper.add_leaf(destination, samples,
-    //      contexts, matching, score, accumulation), passing through the
-    //      objective result and score that the recursive node learner
-    //      inherited from its parent split. It returns that optional index to
-    //      the node learner. The node learner writes a valid or invalid
-    //      terminal node based on whether the callback returned an index.
+    //      terminal branch, call leaf_helper.add_leaf(destination, contexts,
+    //      matching), passing the contexts and objective result inherited
+    //      from the branch search. It returns that optional index to the node
+    //      learner. The node learner writes a valid or invalid terminal node
+    //      based on whether the callback returned an index.
     //   4. Call nodes_learner.learn(static_cast<nodes::report&>(_report)) to
     //      produce the node stream and populate node_count and test_count.
-    //      add_leaf() increments leaf_count and merges per-leaf accumulation
-    //      into `_report` only after a valid leaf was appended. Leaf records
-    //      are appended in terminal-node visitation order, so every returned
-    //      index names its matching record.
+    //      add_leaf() increments leaf_count and adds the matching common-set
+    //      size to correct_count only after a valid leaf was appended. Leaf
+    //      records are appended in terminal-node visitation order, so every
+    //      returned index names its matching record.
     //   5. Move the node stream and leaf destination into
     //          equinox::tree model(dataset_.goal_id(), nodes, leaf_destination).
     //      If the model constructor rejects it, return the empty model and
     //      reset `_report` to report{}.
-    //   6. Sort _report.correct_samples after all leaf callbacks complete.
-    //      Return the completed model. The leaf report summarizes all valid
-    //      leaves in the tree: classification counts, correct sample indexes
-    //      and certainty-weighted precision are merged after each successful
-    //      add_leaf(). Invalid leaves contribute nothing.
+    //   6. Return the completed model. The leaf report summarizes valid leaves
+    //      through leaf_count and correct_count. Invalid leaves contribute
+    //      nothing. Boosting computes ensemble accuracy and precision directly
+    //      from predictions, outside this leaf report.
     //   7. Catch every exception raised during learning or model assembly.
     //      Log std::exception::what() to std::clog (or a generic message for
     //      a non-standard exception), reset `_report`, and return an empty
     //      model. No partial report or partially assembled local model escapes.
     //
-    // Needs <dataset.hpp>, <algorithm> (to sort correct_samples),
-    // <functional>, <iostream>, <exception> and <utility> (std::move) in
+    // Needs <dataset.hpp>, <functional>, <iostream>, <exception> and
+    // <utility> (std::move) in
     // tree.cpp. Exceptions from these operations and from the delegated
     // learners are caught by learn().
     equinox::tree learn(report& _report) const;
