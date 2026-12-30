@@ -146,6 +146,9 @@ public:
     //      writes a valid or invalid terminal node accordingly.
     //   4. Call nodes_learner.learn(static_cast<nodes::report&>(_report)) to
     //      produce the node stream and populate node_count and test_count.
+    //      test_count includes distinct non-empty generated tests evaluated
+    //      across nodes. Duplicate detection hashes each test's meaningful
+    //      bits; hash collisions are treated as duplicates.
     //      add_leaf() increments leaf_count and adds the matching common-set
     //      size to correct_count only after a valid leaf was appended. Leaf
     //      records are appended in terminal-node visitation order, so every

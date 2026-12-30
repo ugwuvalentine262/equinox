@@ -16,13 +16,16 @@
 #include <algorithm>  // std::sort
 #include <cstddef>    // std::size_t
 #include <cstdint>    // std::uint32_t
-#include <limits>     // std::numeric_limits
-#include <numeric>    // std::iota
-#include <optional>   // std::optional
-#include <random>     // thread-local engine and uniform sample selection
-#include <stdexcept>  // std::length_error, std::logic_error
-#include <utility>    // std::move
-#include <vector>     // std::vector
+#include <functional>    // std::hash
+#include <limits>        // std::numeric_limits
+#include <numeric>       // std::iota
+#include <optional>      // std::optional
+#include <random>        // thread-local engine and uniform sample selection
+#include <stdexcept>     // std::length_error, std::logic_error
+#include <string>        // std::string key for generated tests
+#include <unordered_set> // per-node generated-test hashes
+#include <utility>       // std::move
+#include <vector>        // std::vector
 
 #include <dataset.hpp>              // equinox::dataset
 #include <learner/objective.hpp>     // objective matching and score
@@ -54,6 +57,24 @@ struct split_candidate {
     double right_score = 0.0;
     double combined_score = 0.0;
 };
+
+// Hash exactly the meaningful low-bit-first sequence of an encoded test.
+// The final byte can contain padding above test.bits; spelling only the
+// significant bits into the string makes the hash input match the test's
+// actual descriptor sequence. The caller stores only this hash, so a hash
+// collision is treated as a duplicate by design.
+std::size_t test_hash(const test& predicate) {
+    std::string bit_key;
+    bit_key.reserve(static_cast<std::size_t>(predicate.bits));
+    for (std::uint32_t bit = 0; bit < predicate.bits; ++bit) {
+        const std::size_t byte_index = static_cast<std::size_t>(bit / 8u);
+        const unsigned bit_index = bit % 8u;
+        const bool set =
+            ((predicate.bytes[byte_index] >> bit_index) & 1u) != 0;
+        bit_key.push_back(set ? '1' : '0');
+    }
+    return std::hash<std::string>{}(bit_key);
+}
 
 // Applies one test to the contexts for a branch and remembers exactly which
 // contexts passed. The remembered sample indexes are the undo information:
@@ -281,6 +302,11 @@ equinox::nodes nodes::learn(report& _report) {
         // Choose the best feasible candidate in configured budget order.
         // Ties keep the first candidate because replacement below is strict.
         std::optional<split_candidate> best;
+        // Duplicate detection is local to this node: different nodes have
+        // different sample partitions and may need to evaluate the same test
+        // independently. Store hashes only, as requested; distinct bit
+        // sequences that collide will also be skipped.
+        std::unordered_set<std::size_t> seen_test_hashes;
 
         if (samples.size() >= static_cast<std::size_t>(
                                   hyperparams_.min_samples_split)) {
@@ -305,10 +331,19 @@ equinox::nodes nodes::learn(report& _report) {
                         continue;
                     }
 
+                    // Ignore padding outside the meaningful bit count when
+                    // hashing. A test identical to one already tried at this
+                    // node does not get re-applied to the same samples or
+                    // re-solve the same branch objectives.
+                    if (!seen_test_hashes.insert(test_hash(generated)).second) {
+                        continue;
+                    }
+
                     split_candidate candidate(std::move(generated));
 
-                    // Every non-empty generated test is evaluated once,
-                    // including tests later rejected by child-size rules.
+                    // Count each distinct non-empty test once when it is
+                    // evaluated, including tests later rejected by
+                    // child-size rules.
                     ++_report.test_count;
 
                     if (!evaluate_candidate(candidate, samples, contexts,
