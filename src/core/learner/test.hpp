@@ -3,8 +3,9 @@
 // =========================================================================
 //
 // equinox::learner::test is a randomly generated test for one non-leaf
-// node: the intersection of `complexity` operands, encoded in the form that
-// equinox::nodes::add_ takes.
+// node: the intersection of up to `complexity` operands, encoded in the form
+// that equinox::nodes::add_ takes. The constructor writes the number of
+// operands it actually generated back through its complexity reference.
 //
 // -------------------------------------------------------------------------
 // What a descriptor (one operand) names
@@ -74,10 +75,15 @@
 //      Those are never candidates.
 //
 // RULES
-//   * complexity 1: the single operand is a concept_ (from the state),
-//     never a derived_concept.
-//   * complexity 2 or more: the FIRST operand is a concept_ or a
-//     derived_concept; the others may be any candidate.
+//   * A requested maximum complexity of 1 restricts the first operand to a
+//     concept_ from the state; it is never a derived_concept.
+//   * A requested maximum complexity of 2 or more allows the FIRST operand
+//     to be a concept_ or a derived_concept; later operands may be any
+//     available candidate.
+//   * Generation may stop early when no more distinct candidates can be
+//     selected. A test with one concept_ operand is valid. A test with one
+//     derived_concept operand is invalid because a derived seed by itself
+//     does not make a test; at least one following operand must narrow it.
 //   * NO REPEATS: no two operands have the same (type, operand) pair.
 //     (concept_ 10) and (derived_concept 10) differ, as do
 //     (role_subject 30) and (role_object 30).
@@ -120,25 +126,35 @@
 namespace equinox::learner {
 
 struct test {
-    // Generates a test with exactly `complexity` operands from `seed`.
+    // Tries to generate up to the requested number of operands from `seed`.
+    // `complexity` is an in/out parameter: its incoming value is the maximum
+    // requested operand count, and its outgoing value is the count actually
+    // generated on normal return. It is set to zero before generation and
+    // reports 1 when a one-derived-operand attempt fails.
     //
     // The result is RANDOM: equal arguments may give different tests.
     // `seed` is only read (it is NOT updated with the test's results) and
     // is not kept.
     //
-    // Failure just leaves bytes empty and bits 0: nothing is logged and
-    // nothing is thrown. It happens when complexity is 0, complexity * 35
-    // exceeds 0xffffffff, seed.goal is empty, no anchor linked to any goal
-    // constant reaches `complexity` operands, or any exception is thrown.
-    // Each anchor gets one random attempt, with no backtracking.
-    // LIMIT: so failure does not prove that no passing test of this
-    // complexity exists. An unlucky order of choices can miss one.
+    // An unsuccessful test has empty bytes and bits 0. Generation is
+    // allowed to stop before the requested maximum: that alone is not a
+    // failure. A one-operand result is valid when its first operand is a
+    // concept_, but fails when that operand is a derived_concept. If two or
+    // more operands were added, the test succeeds even when fewer than the
+    // requested maximum were available. The output reference always reports
+    // the number added before success or failure.
+    // Each anchor gets one random attempt, with no backtracking. An unlucky
+    // order can therefore produce a shorter test than another random order.
     //
     // Implement in test.cpp (needs <algorithm>, <random>, <set>, <utility>,
-    // <vector>), all inside try / catch (...) with an empty catch body:
+    // <vector>). Let allocation and other unexpected exceptions propagate;
+    // they are not ordinary generation failures:
     //
-    //   1. Make the first three checks above. Compare complexity * 35 in
-    //      std::uint64_t.
+    //   1. Save the incoming complexity as the requested maximum and set the
+    //      reference to 0. The caller supplies a nonzero maximum and a valid
+    //      seed with a non-empty goal. Do not reject a large maximum merely
+    //      because the requested test would exceed the encoding's bit limit:
+    //      generation may stop at a shorter, encodable operand count.
     //   2. Keep one `thread_local std::mt19937 rng{std::random_device{}()};`
     //      and use it for every std::shuffle and random index.
     //   3. Copy seed.goal and shuffle it: these are the witnesses, tried in
@@ -172,8 +188,9 @@ struct test {
     //      to seed.
     //      Choose one random entry of `first`, remove it from `all`, and
     //      set S to its constant list. Nothing is appended for it. Then,
-    //      until `complexity` operands are chosen:
-    //        a. If `all` is empty, abandon c and go on as in step 5.
+    //      until the requested maximum is reached or no candidate remains:
+    //        a. If `all` is empty, stop this attempt with the operands
+    //           already chosen; do not discard a valid partial test.
     //        b. Take one random entry out of `all`.
     //        c. Apply it to S:
     //             concept: equinox::state::intersect(S, list, next).
@@ -196,8 +213,11 @@ struct test {
     //      [0, width):
     //          if ((value >> i) & 1) out[p / 8] |= 1u << (p % 8);
     //      where p = the field's start + i.
-    //   8. Only now move it into `bytes` and set `bits`.
-    test(std::uint32_t complexity, const context& seed);
+    //   8. If exactly one operand was chosen and it is a derived_concept,
+    //      leave bytes empty and bits 0 (the reference remains 1). Otherwise
+    //      encode the chosen operands, move the result into `bytes`, set
+    //      `bits`, and leave the reference equal to the actual operand count.
+    test(std::uint32_t& complexity, const context& seed);
 
     // Strict weak ordering, so tests can be sorted or kept in a std::set to
     // drop duplicates. It orders by encoding and says NOTHING about quality.

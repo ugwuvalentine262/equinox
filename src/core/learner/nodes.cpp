@@ -292,11 +292,16 @@ equinox::nodes nodes::learn(report& _report) {
                     // A new random seed sample and a newly generated test are
                     // used for every attempt at every eligible node.
                     const std::uint32_t seed_sample = choose_sample(samples);
-                    test generated(budget.complexity, contexts.at(seed_sample));
+                    // The budget is a maximum. The generator writes back how
+                    // many operands it actually managed to build; a shorter
+                    // non-empty test is still evaluated as a candidate.
+                    std::uint32_t generated_complexity = budget.complexity;
+                    test generated(generated_complexity,
+                                   contexts.at(seed_sample));
 
                     // A failed random construction contributes no candidate
                     // test and does not increase test_count.
-                    if (generated.bits == 0) {
+                    if (generated.bits == 0 || generated_complexity == 0) {
                         continue;
                     }
 

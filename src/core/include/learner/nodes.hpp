@@ -51,14 +51,18 @@ public:
             static constexpr std::uint32_t min_samples_leaf = 1;
         };
 
-        // How many tests of one complexity to try when looking for a split.
+        // How many tests with one maximum complexity to try when looking for
+        // a split.
         struct test_budget {
-            // The number of OPERANDS (set descriptors) in each generated
-            // test, as passed to the test constructor (test.hpp). The
+            // The maximum number of OPERANDS (set descriptors) requested
+            // from the test constructor (test.hpp). Generation may stop
+            // early when it runs out of candidates; the constructor reports
+            // the actual number through its in/out complexity argument. The
             // operands are concepts and roles, derived or not, intersected
-            // in order, so complexity n means n - 1 intersections.
-            // No operand is repeated. At complexity 1 the operand is always
-            // a concept from the state; above 1 it may also be derived.
+            // in order, so n generated operands mean n - 1 intersections.
+            // No operand is repeated. A maximum of 1 restricts the operand
+            // to a concept from the state; above 1 the first operand may
+            // also be derived.
             //
             // The running result is always a set of constants. Each next
             // operand narrows it: a concept keeps the constants it also
@@ -72,8 +76,8 @@ public:
             //                              some constant is in 10 and 20
             //                              and is a subject of role 30
             //
-            // A higher complexity gives a more specific test, which tends
-            // to pass on fewer samples. MUST BE POSITIVE.
+            // A higher maximum complexity allows a more specific test, which
+            // tends to pass on fewer samples. MUST BE POSITIVE.
             std::uint32_t complexity;
 
             // The number of tests to try out at this complexity.
@@ -93,12 +97,15 @@ public:
         std::uint32_t min_samples_leaf = defaults::min_samples_leaf;
 
         // Controls the generation of the tests used for splitting: each
-        // entry asks for `attempts` tests of the given `complexity`, e.g.
+        // entry asks for `attempts` tests with at most the given `complexity`
+        // operands, e.g.
         //     {{1, 3}, {2, 5}}
-        // is 3 attempts at complexity 1 followed by 5 attempts at complexity
-        // 2 at each eligible node. Entries are used in vector order. Repeated
-        // complexities are separate groups of attempts, not merged. Each
-        // attempt uses a fresh random test generated from a randomly selected
+        // is 3 attempts with at most 1 operand followed by 5 attempts with at
+        // most 2 operands at each eligible node. A generated test may contain
+        // fewer operands when generation runs out of candidates. Entries are
+        // used in vector order. Repeated complexities are separate groups of
+        // attempts, not merged. Each attempt uses a fresh random test
+        // generated from a randomly selected
         // sample in the current node. MUST CONTAIN AT LEAST ONE ENTRY.
         test_budget_list test_budgets = {
             {defaults::test_complexity, defaults::test_attempts}};
@@ -156,9 +163,12 @@ public:
     //   2. A node is not eligible to split when samples.size() is less than
     //      min_samples_split. Otherwise, for each entry of test_budgets and
     //      each of its attempts, pick a random sample s from `samples` and
-    //      generate test candidate(complexity, contexts[s]). Skip an empty
-    //      candidate (candidate.bits == 0). Increment test_count once for
-    //      each non-empty generated candidate that is evaluated.
+    //      generate test candidate(max_complexity, contexts[s]); the
+    //      constructor writes its actual operand count back to the local
+    //      complexity argument. A shorter generated test is still a
+    //      candidate. Skip an empty candidate (candidate.bits == 0 or actual
+    //      complexity == 0). Increment test_count once for each non-empty
+    //      generated candidate that is evaluated.
     //   3. Evaluate a candidate by applying it to each sample context in the
     //      node. A passing test routes left; an empty result routes right.
     //      Build one objective matrix per branch with
