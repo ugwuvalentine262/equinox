@@ -90,10 +90,11 @@ listed predicate must occur in the concept facts of every training
 sample. The other fields accept their documented literal values or the string
 `"default"`. `test_budgets` can also be an ordered array of entries with
 `complexity` and `attempts` fields. The learner help output gives the accepted
-ranges and defaults. `bound_table_max_exponent` caps the optional pruning
-table at 2^value entries (default 16, maximum 32); tables above that cap are
-skipped. `time_limit_ms` caps each goal-matching solve (default 500 ms), and a
-timed-out solve returns no match.
+ranges and defaults. `bound_table_max_exponent` caps the optional pruning table
+at 2^value entries (default 20, maximum 32). If the row-suffix table is too
+large, the matcher uses a looser all-rows maxima layer when that fits;
+otherwise pruning is disabled. `time_limit_ms` caps each goal-matching solve
+(default 500 ms), and a timed-out solve returns no match.
 
 The offline report includes training results (or `null` for a test-only run)
 and one testing result per usable testset. Accuracy and precision are weighted

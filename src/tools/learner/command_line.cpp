@@ -208,7 +208,8 @@ HYPERPARAMETERS
     max_retries                                         integer >= 0
     test_budgets   non-empty array of {"complexity": n, "attempts": n}
     bound_table_max_exponent                            integer in [0, 32]
-      cap on upper-bound table entries is 2^value; larger tables disable pruning
+      upper-bound table cap is 2^value; oversized suffix tables use a global
+      maxima layer if it fits, or disable pruning otherwise (default 20)
     time_limit_ms                                       integer > 0, default 500
       matching that reaches its deadline returns no solution
     goal_concepts  non-empty array of integers >= 0, one concept per goal

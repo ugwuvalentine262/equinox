@@ -11,9 +11,11 @@
 // Search recursion stores only the current selection path. Reusable
 // per-depth/per-column intersection sets avoid overwriting a parent's child
 // while recursion is active. An optional bound table obeys the configured
-// exponent cap; when the table would exceed that cap or cannot be allocated,
+// exponent cap. If the suffix table would exceed that cap or cannot be
+// allocated, a single all-rows maxima layer is used when it fits; otherwise
 // search remains exact and runs without bound pruning. The deadline covers
-// input validation, preprocessing, and the exact search.
+// input validation, preprocessing, and the exact search, with clock reads
+// amortized across batches of 512 work items.
 // ============================================================================
 
 #include <algorithm>   // std::lower_bound, std::max, std::min, std::partial_sort, std::sort, std::unique
@@ -49,6 +51,41 @@ using deadline_type = clock_type::time_point;
 bool deadline_reached(deadline_type deadline) noexcept {
     return clock_type::now() >= deadline;
 }
+
+// Amortizes clock reads across many small search operations. `tick()` is
+// called at work boundaries, but reads the clock only once per batch. Phase
+// boundaries and the final result still use `check_now()` so a result that
+// finishes after the deadline is discarded.
+class deadline_monitor {
+public:
+    explicit deadline_monitor(deadline_type deadline) noexcept
+        : deadline_(deadline) {}
+
+    bool tick() noexcept {
+        if (timed_out_) {
+            return false;
+        }
+        ++work_in_batch_;
+        if (work_in_batch_ < checks_per_batch) {
+            return true;
+        }
+        work_in_batch_ = 0;
+        return check_now();
+    }
+
+    bool check_now() noexcept {
+        timed_out_ = timed_out_ || deadline_reached(deadline_);
+        return !timed_out_;
+    }
+
+    bool timed_out() const noexcept { return timed_out_; }
+
+private:
+    static constexpr std::size_t checks_per_batch = 512;
+    deadline_type deadline_;
+    std::size_t work_in_batch_ = 0;
+    bool timed_out_ = false;
+};
 
 // A partial or complete assignment explored by the exact search.
 //
@@ -107,8 +144,7 @@ void intersect(const set& left, const set& right, set& out) {
 bool valid_input(const matrix& cells,
                  std::size_t k,
                  std::size_t& column_count,
-                 deadline_type deadline,
-                 bool& timed_out) {
+                 deadline_monitor& monitor) {
     if (cells.empty() || k == 0) {
         return false;
     }
@@ -120,8 +156,7 @@ bool valid_input(const matrix& cells,
     }
 
     for (const std::vector<set>& row : cells) {
-        if (deadline_reached(deadline)) {
-            timed_out = true;
+        if (!monitor.tick()) {
             return false;
         }
         if (row.size() != column_count) {
@@ -129,15 +164,13 @@ bool valid_input(const matrix& cells,
         }
 
         for (const set& cell : row) {
-            if (deadline_reached(deadline)) {
-                timed_out = true;
+            if (!monitor.tick()) {
                 return false;
             }
             bool have_previous = false;
             std::uint32_t previous_sample = 0;
             for (const element& item : cell) {
-                if (deadline_reached(deadline)) {
-                    timed_out = true;
+                if (!monitor.tick()) {
                     return false;
                 }
                 // Sorted, unique ids make every intersection deterministic
@@ -170,8 +203,7 @@ bool valid_input(const matrix& cells,
 // search remains responsible for finding the exact optimum.
 search_state greedy_seed(const matrix& cells,
                          std::size_t k,
-                         deadline_type deadline,
-                         bool& timed_out) {
+                         deadline_monitor& monitor) {
     const std::size_t row_count = cells.size();
     const std::size_t column_count = cells.front().size();
 
@@ -182,8 +214,7 @@ search_state greedy_seed(const matrix& cells,
     set trial_intersection;
 
     for (std::size_t picked = 0; picked < k; ++picked) {
-        if (deadline_reached(deadline)) {
-            timed_out = true;
+        if (!monitor.tick()) {
             return {};
         }
         bool have_choice = false;
@@ -193,16 +224,14 @@ search_state greedy_seed(const matrix& cells,
         double best_score = -1.0;
 
         for (std::size_t row = 0; row < row_count; ++row) {
-            if (deadline_reached(deadline)) {
-                timed_out = true;
+            if (!monitor.tick()) {
                 return {};
             }
             if (used_rows[row]) {
                 continue;
             }
             for (std::size_t column = 0; column < column_count; ++column) {
-                if (deadline_reached(deadline)) {
-                    timed_out = true;
+                if (!monitor.tick()) {
                     return {};
                 }
                 if (used_columns[column]) {
@@ -272,25 +301,21 @@ public:
     upper_bound_table(const matrix& cells,
                       std::size_t column_count,
                       std::uint32_t max_exponent,
-                      deadline_type deadline,
-                      bool& timed_out)
+                      deadline_monitor& monitor)
         : columns_(column_count) {
         // Build a compact sorted index for samples that occur anywhere in the
         // matrix. Cells can contain the same sample many times, so sort and
         // unique this temporary list once before filling the table.
         for (const std::vector<set>& row : cells) {
-            if (deadline_reached(deadline)) {
-                timed_out = true;
+            if (!monitor.tick()) {
                 return;
             }
             for (const set& cell : row) {
-                if (deadline_reached(deadline)) {
-                    timed_out = true;
+                if (!monitor.tick()) {
                     return;
                 }
                 for (const element& item : cell) {
-                    if (deadline_reached(deadline)) {
-                        timed_out = true;
+                    if (!monitor.tick()) {
                         return;
                     }
                     samples_.push_back(item.sample);
@@ -301,8 +326,7 @@ public:
         samples_.erase(std::unique(samples_.begin(), samples_.end()),
                        samples_.end());
 
-        if (deadline_reached(deadline)) {
-            timed_out = true;
+        if (!monitor.check_now()) {
             return;
         }
 
@@ -319,83 +343,90 @@ public:
         const std::uint64_t stride =
             static_cast<std::uint64_t>(samples_.size()) *
             static_cast<std::uint64_t>(columns_);
-
-        if (cells.size() == std::numeric_limits<std::size_t>::max()) {
+        if (stride > static_cast<std::uint64_t>(
+                         std::numeric_limits<std::size_t>::max())) {
             return;
         }
+
+        stride_ = static_cast<std::size_t>(stride);
+        const std::size_t single_layer_size = stride_;
+        const bool can_index_layers =
+            cells.size() < std::numeric_limits<std::size_t>::max();
         const std::uint64_t layer_count =
             static_cast<std::uint64_t>(cells.size()) + 1;
-        if (layer_count > max_entries / stride) {
-            return;
+        const bool full_table_fits_cap =
+            can_index_layers && layer_count <= max_entries / stride;
+
+        if (full_table_fits_cap) {
+            const std::uint64_t full_entries = layer_count * stride;
+            if (full_entries <= static_cast<std::uint64_t>(
+                                    std::numeric_limits<std::size_t>::max())) {
+                const std::size_t full_size =
+                    static_cast<std::size_t>(full_entries);
+                if (full_size <= best_.max_size() && allocate(full_size)) {
+                    suffix_layers_ = true;
+                }
+            }
         }
 
-        const std::uint64_t entries = layer_count * stride;
-        if (entries > static_cast<std::uint64_t>(
-                          std::numeric_limits<std::size_t>::max())) {
-            return;
-        }
-        const std::size_t entry_count = static_cast<std::size_t>(entries);
-        if (entry_count > best_.max_size()) {
-            return;
+        // If the suffix table is too large or cannot be allocated, retain a
+        // single sample-by-column layer containing maxima across all rows.
+        // Those maxima can include rows already passed by a search state,
+        // which makes the bound looser but never too small. The fallback is
+        // still useful pruning and is subject to the same entry cap.
+        if (best_.empty()) {
+            if (single_layer_size > best_.max_size() ||
+                static_cast<std::uint64_t>(single_layer_size) > max_entries ||
+                !allocate(single_layer_size)) {
+                return;
+            }
+            suffix_layers_ = false;
         }
 
-        // A table under the configured entry cap can still exceed available
-        // memory. In that case, keep the exact solver usable and continue
-        // without pruning rather than turning a resource shortage into a
-        // failed match.
-        try {
-            best_.assign(entry_count, -1.0);
-        } catch (const std::bad_alloc&) {
-            return;
-        } catch (const std::length_error&) {
-            return;
-        }
-        stride_ = static_cast<std::size_t>(stride);
-
-        if (deadline_reached(deadline)) {
-            timed_out = true;
+        if (!monitor.check_now()) {
             best_.clear();
             stride_ = 0;
+            suffix_layers_ = false;
             return;
         }
 
-        // Fill backwards. Layer r begins as layer r+1, then includes the
-        // maximum contribution available from cells in row r. It therefore
-        // answers queries over all candidate rows >= r in constant time per
-        // sample/column pair.
-        for (std::size_t row = cells.size(); row-- > 0;) {
-            if (deadline_reached(deadline)) {
-                timed_out = true;
-                best_.clear();
-                stride_ = 0;
-                return;
-            }
-            std::copy_n(best_.begin() + (row + 1) * stride_, stride_,
-                        best_.begin() + row * stride_);
-            if (deadline_reached(deadline)) {
-                timed_out = true;
-                best_.clear();
-                stride_ = 0;
-                return;
-            }
-            for (std::size_t column = 0; column < columns_; ++column) {
-                if (deadline_reached(deadline)) {
-                    timed_out = true;
-                    best_.clear();
-                    stride_ = 0;
+        if (suffix_layers_) {
+            // Fill backwards. Each layer starts with the next row's maxima,
+            // then folds in this row, so a query at r covers rows >= r.
+            for (std::size_t row = cells.size(); row-- > 0;) {
+                std::copy_n(best_.begin() + (row + 1) * stride_, stride_,
+                            best_.begin() + row * stride_);
+                if (!monitor.tick()) {
+                    clear();
                     return;
                 }
-                for (const element& item : cells[row][column]) {
-                    if (deadline_reached(deadline)) {
-                        timed_out = true;
-                        best_.clear();
-                        stride_ = 0;
-                        return;
+                for (std::size_t column = 0; column < columns_; ++column) {
+                    for (const element& item : cells[row][column]) {
+                        if (!monitor.tick()) {
+                            clear();
+                            return;
+                        }
+                        double& slot = best_[row * stride_ +
+                                             index_of(item.sample) * columns_ +
+                                             column];
+                        slot = std::max(slot, item.score);
                     }
-                    double& slot = best_[row * stride_ +
-                                         index_of(item.sample) * columns_ +
-                                         column];
-                    slot = std::max(slot, item.score);
+                }
+            }
+        } else {
+            // The fallback layer spans every row, not a particular suffix.
+            // It is an optimistic bound for every search depth.
+            for (const std::vector<set>& row : cells) {
+                for (std::size_t column = 0; column < columns_; ++column) {
+                    for (const element& item : row[column]) {
+                        if (!monitor.tick()) {
+                            clear();
+                            return;
+                        }
+                        double& slot = best_[index_of(item.sample) * columns_ +
+                                             column];
+                        slot = std::max(slot, item.score);
+                    }
                 }
             }
         }
@@ -410,8 +441,7 @@ public:
                   std::size_t needed,
                   std::size_t first_row,
                   double target,
-                  deadline_type deadline,
-                  bool& timed_out) const {
+                  deadline_monitor& monitor) const {
         if (best_.empty()) {
             return true;
         }
@@ -419,20 +449,16 @@ public:
         double total_bound = 0.0;
         std::array<double, 20> column_scores{};
         for (const element& current_sample : current) {
-            if (deadline_reached(deadline)) {
-                timed_out = true;
+            if (!monitor.tick()) {
                 return false;
             }
+            const std::size_t layer = suffix_layers_ ? first_row * stride_ : 0;
             const double* future_scores =
-                best_.data() + first_row * stride_ +
+                best_.data() + layer +
                 index_of(current_sample.sample) * columns_;
 
             std::size_t available_count = 0;
             for (std::size_t column = 0; column < columns_; ++column) {
-                if (deadline_reached(deadline)) {
-                    timed_out = true;
-                    return false;
-                }
                 const bool unused =
                     (used_columns & (std::uint32_t{1} << column)) == 0;
                 if (unused && future_scores[column] >= 0.0) {
@@ -467,6 +493,24 @@ public:
     }
 
 private:
+    bool allocate(std::size_t count) {
+        try {
+            best_.assign(count, -1.0);
+            return true;
+        } catch (const std::bad_alloc&) {
+            best_.clear();
+        } catch (const std::length_error&) {
+            best_.clear();
+        }
+        return false;
+    }
+
+    void clear() noexcept {
+        best_.clear();
+        stride_ = 0;
+        suffix_layers_ = false;
+    }
+
     // The constructor inserts every sample before any query, so lower_bound
     // always finds the requested id. The returned offset selects that sample's
     // contiguous block of per-column entries in one table layer.
@@ -478,6 +522,7 @@ private:
 
     std::size_t columns_;
     std::size_t stride_ = 0;
+    bool suffix_layers_ = false;
     std::vector<std::uint32_t> samples_;
     std::vector<double> best_;
 };
@@ -493,13 +538,13 @@ public:
                        std::size_t column_count,
                        upper_bound_table bounds,
                        search_state incumbent,
-                       deadline_type deadline)
+                       deadline_monitor& monitor)
         : cells_(cells),
           k_(k),
           columns_(column_count),
           bounds_(std::move(bounds)),
           incumbent_(std::move(incumbent)),
-          deadline_(deadline),
+          monitor_(monitor),
           buffers_(k, std::vector<set>(column_count)) {
         path_.reserve(k_);
     }
@@ -512,7 +557,7 @@ public:
         return std::move(incumbent_);
     }
 
-    bool timed_out() const noexcept { return timed_out_; }
+    bool timed_out() const noexcept { return monitor_.timed_out(); }
 
 private:
     struct child {
@@ -526,8 +571,7 @@ private:
     void explore(const set& common,
                  std::uint32_t used_columns,
                  std::size_t first_row) {
-        if (deadline_reached(deadline_)) {
-            timed_out_ = true;
+        if (!monitor_.tick()) {
             return;
         }
 
@@ -536,8 +580,7 @@ private:
         const std::size_t last_start_row = cells_.size() - needed;
 
         for (std::size_t row = first_row; row <= last_start_row; ++row) {
-            if (deadline_reached(deadline_)) {
-                timed_out_ = true;
+            if (!monitor_.tick()) {
                 return;
             }
             // As row moves forward, the available suffix only gets smaller.
@@ -545,19 +588,17 @@ private:
             // no later starting row in this loop can beat it either.
             if (picked != 0 &&
                 !bounds_.can_beat(common, used_columns, needed, row,
-                                  incumbent_.total_score, deadline_,
-                                  timed_out_)) {
+                                  incumbent_.total_score, monitor_)) {
                 return;
             }
-            if (timed_out_) {
+            if (monitor_.timed_out()) {
                 return;
             }
 
             std::array<child, 20> children{};
             std::size_t child_count = 0;
             for (std::size_t column = 0; column < columns_; ++column) {
-                if (deadline_reached(deadline_)) {
-                    timed_out_ = true;
+                if (!monitor_.tick()) {
                     return;
                 }
                 const std::uint32_t column_bit =
@@ -589,8 +630,7 @@ private:
             for (std::size_t child_index = 0;
                  child_index < child_count;
                  ++child_index) {
-                if (deadline_reached(deadline_)) {
-                    timed_out_ = true;
+                if (!monitor_.tick()) {
                     return;
                 }
                 const std::size_t column = children[child_index].column;
@@ -611,9 +651,8 @@ private:
                         used_columns | (std::uint32_t{1} << column);
                     if (bounds_.can_beat(next_common, next_mask, needed - 1,
                                          row + 1,
-                                         incumbent_.total_score, deadline_,
-                                         timed_out_)) {
-                        if (timed_out_) {
+                                         incumbent_.total_score, monitor_)) {
+                        if (monitor_.timed_out()) {
                             path_.pop_back();
                             return;
                         }
@@ -622,7 +661,7 @@ private:
                 }
 
                 path_.pop_back();
-                if (timed_out_) {
+                if (monitor_.timed_out()) {
                     return;
                 }
             }
@@ -634,8 +673,7 @@ private:
     std::size_t columns_;
     upper_bound_table bounds_;
     search_state incumbent_;
-    deadline_type deadline_;
-    bool timed_out_ = false;
+    deadline_monitor& monitor_;
     std::vector<coordinate> path_;
 
     // Reusable intersection buffers are indexed by current path depth and
@@ -676,28 +714,29 @@ goal_matching::result goal_matching::solve(
         return {};
     }
 
+    deadline_monitor monitor(deadline);
     std::size_t column_count = 0;
-    bool timed_out = false;
-    if (!valid_input(cells, k, column_count, deadline, timed_out) || timed_out) {
+    if (!valid_input(cells, k, column_count, monitor) ||
+        monitor.timed_out() || !monitor.check_now()) {
         return {};
     }
 
     upper_bound_table bounds(cells, column_count,
                              hyperparams_.bound_table_max_exponent,
-                             deadline, timed_out);
-    if (timed_out || deadline_reached(deadline)) {
+                             monitor);
+    if (monitor.timed_out() || !monitor.check_now()) {
         return {};
     }
 
-    search_state incumbent = greedy_seed(cells, k, deadline, timed_out);
-    if (timed_out || deadline_reached(deadline)) {
+    search_state incumbent = greedy_seed(cells, k, monitor);
+    if (monitor.timed_out() || !monitor.check_now()) {
         return {};
     }
 
     depth_first_search search(cells, k, column_count, std::move(bounds),
-                              std::move(incumbent), deadline);
+                              std::move(incumbent), monitor);
     search_state best = search.run();
-    if (search.timed_out() || deadline_reached(deadline)) {
+    if (search.timed_out() || !monitor.check_now()) {
         // A greedy incumbent or partial exact-search result is not returned
         // after the configured deadline: timeout has the public no-solution
         // result, just like any other incomplete solve.

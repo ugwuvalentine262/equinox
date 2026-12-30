@@ -36,8 +36,8 @@
 //      does not constrain the exact search.
 //   3. Build an optional upper-bound table. For every suffix of rows, sample,
 //      and column, store that sample's largest cell score available in that
-//      column. The table is omitted if it would exceed the configured 2^E
-//      entry cap; omitting it disables pruning but does not change results.
+//      column. If the suffix table exceeds the configured 2^E entry cap, use
+//      one all-rows maxima layer when it fits; otherwise disable pruning.
 //   4. Search depth first. Selections use increasing row indexes, and each
 //      row's available columns are visited in descending immediate score.
 //      The path has at most k coordinates. Reusable per-depth/per-column
@@ -53,7 +53,8 @@
 //      with coordinates in increasing row order and k set to their count.
 //
 // At most k recursive levels are active. The optional bound table is capped
-// by the configured exponent (default 2^16 double entries, 512 KiB); the
+// by the configured exponent (default 2^20 double entries, 8 MiB). If the
+// suffix table does not fit, one all-rows maxima layer may still be used. The
 // reusable child-intersection buffers and input matrix require additional
 // memory. Search stops at the configured time limit (default 500 ms), in
 // which case solve() returns the default result. This file declares only;
@@ -80,7 +81,7 @@ public:
     // settings. Those settings must outlive this solver instance.
     struct hyperparams {
         struct defaults {
-            static constexpr std::uint32_t bound_table_max_exponent = 16;
+            static constexpr std::uint32_t bound_table_max_exponent = 20;
             static constexpr std::uint32_t time_limit_ms = 500;
         };
 
@@ -159,11 +160,12 @@ public:
     // their use.
     //
     // The bound table is capped at 2^bound_table_max_exponent double entries;
-    // if it is too large, the solver remains exact but explores without
-    // upper-bound pruning. If the time limit expires during validation,
-    // preprocessing, or search, the default result is returned. Deadline
-    // checks surround potentially long operations, but cannot interrupt one
-    // while it is running.
+    // if the suffix table is too large, the solver tries a single all-rows
+    // maxima layer before falling back to no upper-bound pruning. Either
+    // fallback keeps the search exact. If the time limit expires during
+    // validation, preprocessing, or search, the default result is returned.
+    // Search clock reads are batched across 512 work items; checks surround
+    // long operations, but cannot interrupt one while it is running.
     // Record scores must be finite and non-negative. Cell records must be
     // sorted by sample and unique. A sample may have different scores in
     // different cells; those scores are summed as selected cells are

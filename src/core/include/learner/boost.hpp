@@ -314,8 +314,9 @@ public:
         //     positive integers. "default" means {{1, 3}} as a whole; it is
         //     not accepted inside an element.
         //   * "bound_table_max_exponent" is an integer in [0, 32]. It sets
-        //     the table-entry cap to 2^value; larger tables are skipped and
-        //     matching proceeds without bound pruning.
+        //     the table-entry cap to 2^value. If the row-suffix table is too
+        //     large, matching uses a looser all-rows maxima layer when it
+        //     fits; otherwise it proceeds without bound pruning.
         //   * "time_limit_ms" is an integer in [1, UINT32_MAX]. A matching
         //     call that reaches its deadline returns no solution.
         //   * "goal_concepts" must be a non-empty array of integers in
