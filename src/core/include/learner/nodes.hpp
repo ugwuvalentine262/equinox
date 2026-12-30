@@ -16,6 +16,7 @@
 #define EQUINOX_LEARNER_NODES_HPP
 
 #include <cstdint>      // std::uint32_t
+#include <map>          // std::map: generated-test complexity distribution
 #include <vector>       // std::vector
 
 #include <cstddef>      // std::size_t
@@ -144,6 +145,11 @@ public:
         // Test-generation attempts that produced no usable test (zero bits
         // or zero generated complexity).
         std::size_t failed_test_count = 0;
+
+        // Distribution of successfully generated non-empty tests. The key
+        // is their actual operand count, which can be lower than the budget.
+        // Duplicates are included because generation itself succeeded.
+        std::map<std::uint32_t, std::size_t> successful_test_complexities;
     };
 
     // Binds the learner to its training inputs. Nothing is copied or
@@ -188,10 +194,13 @@ public:
     //      constructor writes its actual operand count back to the local
     //      complexity argument. A shorter generated test is still a
     //      candidate. Skip an empty candidate (candidate.bits == 0 or actual
-    //      complexity == 0), incrementing failed_test_count. Convert exactly
-    //      candidate.bits low-bit-first bits to a string and hash it. Skip
-    //      the candidate when that hash has already been seen at this node,
-    //      incrementing duplicate_test_count. Increment test_count once for
+    //      complexity == 0), incrementing failed_test_count. Otherwise
+    //      increment successful_test_complexities at the actual complexity,
+    //      including when the generated test is later found to be a
+    //      duplicate. Convert exactly candidate.bits low-bit-first bits to a
+    //      string and hash it. Skip the candidate when that hash has already
+    //      been seen at this node, incrementing duplicate_test_count.
+    //      Increment test_count once for
     //      each distinct non-empty candidate that is evaluated. Hash
     //      collisions are treated as duplicates.
     //   3. Evaluate a candidate by applying it to each sample context in the

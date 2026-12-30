@@ -40,6 +40,7 @@
 #include <cmath>       // std::exp
 #include <iostream>    // std::clog
 #include <limits>      // std::numeric_limits
+#include <map>         // std::map: aggregate generated-test complexity counts
 #include <set>         // std::set
 #include <utility>     // std::move
 
@@ -607,6 +608,10 @@ equinox::boost boost::learn(report& _report) {
         _report.total_test_count += tree_report.test_count;
         _report.total_duplicate_test_count += tree_report.duplicate_test_count;
         _report.total_failed_test_count += tree_report.failed_test_count;
+        for (const auto& [complexity, successes] :
+             tree_report.successful_test_complexities) {
+            _report.successful_test_complexities[complexity] += successes;
+        }
 
         // Keep matching diagnostics for every attempted tree, even when the
         // tree learner failed or boosting later rejects the returned tree.
@@ -654,6 +659,11 @@ equinox::boost boost::learn(report& _report) {
             std::move(tree_report.correctly_predicted_samples));
         equinox::learner::sample_indexes{}.swap(
             tree_report.correctly_predicted_samples);
+        // The distribution has already been folded into the boost-level
+        // totals above. Accepted per-tree reports do not need to retain a
+        // second copy of it, so release its nodes before storing the report.
+        std::map<std::uint32_t, std::size_t>{}.swap(
+            tree_report.successful_test_complexities);
         model.ensemble_.push_back(std::move(stage));
         _report.tree_reports.push_back(std::move(tree_report));
 

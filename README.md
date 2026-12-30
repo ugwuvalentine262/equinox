@@ -110,7 +110,9 @@ is omitted and reported as an error. Training reports include `total_test_count`
 tree-learning attempts, including attempts whose trees were later rejected.
 Duplicate counts cover repeated non-empty tests at a node (hash collisions
 count as duplicates); failed counts cover attempts that generated no usable
-test.
+test. `successful_test_complexities` is an ascending array of
+`{"complexity": n, "successes": count}` entries for successfully generated
+tests, including duplicates and using each test's actual complexity.
 
 Online mode subscribes to the configured trainset and shutdown subjects and
 publishes models to its model subject. A trainset message contains a

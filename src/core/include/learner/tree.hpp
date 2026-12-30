@@ -147,10 +147,15 @@ public:
     //      search. It returns that optional index to the node learner, which
     //      writes a valid or invalid terminal node accordingly.
     //   4. Call nodes_learner.learn(static_cast<nodes::report&>(_report)) to
-    //      produce the node stream and populate node_count and test_count.
-    //      test_count includes distinct non-empty generated tests evaluated
-    //      across nodes. Duplicate detection hashes each test's meaningful
-    //      bits; hash collisions are treated as duplicates.
+    //      produce the node stream and populate node_count, test_count,
+    //      duplicate_test_count, failed_test_count, and
+    //      successful_test_complexities. test_count includes distinct
+    //      non-empty generated tests evaluated across nodes. Duplicate
+    //      detection hashes each test's meaningful bits; hash collisions are
+    //      treated as duplicates. failed_test_count counts attempts that
+    //      generate no usable test. successful_test_complexities counts each
+    //      successfully generated non-empty test by its actual complexity,
+    //      including duplicates.
     //      add_leaf() increments leaf_count and adds the matching common-set
     //      size to correct_count only after a valid leaf was appended. Leaf
     //      records are appended in terminal-node visitation order, so every

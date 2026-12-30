@@ -254,7 +254,16 @@ std::string format_report(const learner_type::report* training,
             << number(training->total_duplicate_test_count) << ",\n"
             << "        \"total_failed_test_count\": "
             << number(training->total_failed_test_count) << ",\n"
-            << "        \"metrics\": ";
+            << "        \"successful_test_complexities\": ";
+
+        write_list(out, training->successful_test_complexities, 8,
+                   [](const auto& entry) {
+                       return "{\"complexity\": " + number(entry.first) +
+                              ", \"successes\": " + number(entry.second) +
+                              "}";
+                   });
+
+        out << ",\n        \"metrics\": ";
 
         // No space after these commas: that is what the format shows.
         write_list(out, training->metrics, 8, [](const metric& m) {

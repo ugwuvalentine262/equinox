@@ -56,6 +56,7 @@
 
 #include <cstddef>   // std::size_t
 #include <cstdint>   // std::uint32_t
+#include <map>       // std::map: generated-test complexity distribution
 #include <stdexcept> // std::runtime_error (validation_error)
 #include <string>    // std::string
 #include <vector>    // std::vector
@@ -406,6 +407,11 @@ public:
         // Test-generation attempts that produced no usable test across all
         // tree-learning attempts, including trees later rejected by boosting.
         std::size_t total_failed_test_count = 0;
+
+        // Distribution of successfully generated non-empty tests across all
+        // tree-learning attempts. Keys are actual complexities; duplicates
+        // are included because their generation succeeded.
+        std::map<std::uint32_t, std::size_t> successful_test_complexities;
 
         // Number of training samples.
         std::size_t dataset_size = 0;

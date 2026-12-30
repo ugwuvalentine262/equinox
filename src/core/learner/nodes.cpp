@@ -460,6 +460,11 @@ equinox::nodes nodes::learn(report& _report) {
                         continue;
                     }
 
+                    // Generation succeeded, so record its actual complexity
+                    // before duplicate filtering. The budget is only a
+                    // maximum and a duplicate was still successfully made.
+                    ++_report.successful_test_complexities[generated_complexity];
+
                     // Ignore padding outside the meaningful bit count when
                     // hashing. A test identical to one already tried at this
                     // node does not get re-applied to the same samples or
