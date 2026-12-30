@@ -1,32 +1,27 @@
 // ============================================================================
-// objective.cpp
+// objective.cpp (depth-first branch and bound)
 // ============================================================================
 //
-// Exact solver for the weighted set-intersection matching objective declared
-// in <learner/objective.hpp>.
+// Exact depth-first search for the contract declared in
+// <learner/objective.hpp>. A selection chooses cells in increasing row order.
+// For each row, children are visited from greatest immediate score to least.
+// An optimistic upper bound skips a subtree only when none of its completions
+// can strictly beat the best complete assignment found so far.
 //
-// Given a rectangular matrix of sample sets with per-cell scores, solve()
-// chooses exactly k cells, with no repeated row or column. Its objective is
-// the sum of the selected-cell scores for samples that survive the full
-// intersection. The implementation uses a dynamic program whose state
-// records the columns already used and each surviving sample's accumulated
-// score so far.
-//
-// The dynamic program is exact. A score-aware dominance rule removes a state
-// only when another state with the same used columns contains every one of
-// its samples and has at least as much accumulated score for each shared
-// sample. Partial total-score pruning is not valid: selecting another cell
-// adds score to surviving samples, so a partial state's total can increase.
-//
-// This file deliberately implements only the objective utility. Tree
-// recursion and the score stored in a model leaf belong to other learners.
+// Search recursion stores only the current selection path. Reusable
+// per-depth/per-column intersection sets avoid overwriting a parent's child
+// while recursion is active. An optional bound table is capped at 2^24 double
+// entries (128 MiB); when the table would exceed that cap, search remains
+// exact and simply runs without bound pruning.
 // ============================================================================
 
-#include <algorithm>   // std::erase_if, std::min
-#include <bit>         // std::popcount
+#include <algorithm>   // std::lower_bound, std::max, std::min, std::partial_sort, std::sort, std::unique
+#include <array>       // std::array
 #include <cmath>       // std::isfinite
 #include <cstddef>     // std::size_t
 #include <cstdint>     // std::uint32_t
+#include <functional>  // std::greater
+#include <limits>      // std::numeric_limits
 #include <utility>     // std::move
 #include <vector>      // std::vector
 
@@ -38,12 +33,11 @@ namespace {
 
 // A partial or complete assignment explored by the exact search.
 //
-// The used-column mask is not stored here: states are held in a bucket whose
-// index is exactly that mask. `common_elements` is the intersection of every
-// selected cell, and each surviving record carries its accumulated
-// per-selected-cell score. `selected_cells` records how that intersection
-// arose. `total_score` is the score used when this state is a complete
-// assignment (or while the greedy seed is being assembled).
+// `common_elements` contains precisely the samples that occur in every
+// selected cell, and each record holds that sample's accumulated score across
+// those selected cells. `selected_cells` is the path that produced the
+// intersection. `total_score` is needed for complete assignments, which
+// compete with the current incumbent.
 struct search_state {
     set common_elements;
     std::vector<coordinate> selected_cells;
@@ -51,61 +45,20 @@ struct search_state {
 };
 
 // --------------------------------------------------------------------------
-// Weighted sample-set operations
+// Weighted sample-set intersection
 // --------------------------------------------------------------------------
 
-// Returns true when `large` safely dominates `small`: every sample in small
-// also occurs in large, and large's accumulated score for that sample is at
-// least as high. Both sets are sorted and unique by sample index.
-//
-// This score comparison is essential with per-cell contributions. A plain
-// sample-set superset is not enough: it might carry less score for a sample
-// that survives in both states. The forward-only scan is linear in the two
-// set lengths.
-bool dominates(const set& small, const set& large) noexcept {
-    if (small.size() > large.size()) {
-        return false;
-    }
-
-    std::size_t small_index = 0;
-    std::size_t large_index = 0;
-
-    while (small_index < small.size()) {
-        // Skip large-set samples that precede the next small-set sample.
-        while (large_index < large.size() &&
-               large[large_index].sample < small[small_index].sample) {
-            ++large_index;
-        }
-
-        // If large ended, or its current sample differs, this member of
-        // `small` is absent from `large`.
-        if (large_index == large.size() ||
-            large[large_index].sample != small[small_index].sample ||
-            large[large_index].score < small[small_index].score) {
-            return false;
-        }
-
-        ++small_index;
-        ++large_index;
-    }
-
-    return true;
-}
-
 // Replaces `out` with the intersection of `left` and `right`, adding the two
-// cell-accumulated scores for each sample that survives.
+// accumulated scores for each sample that survives.
 //
-// The inputs are sorted and unique by sample. A two-pointer walk visits each
-// input at most once, so the operation is linear in their combined lengths.
-// Input scores are non-negative, so adding another selected cell cannot
-// reduce the accumulated score of a surviving sample.
+// Both inputs are sorted by sample id and contain at most one record per
+// sample. The two-pointer scan is linear in the combined input lengths.
 void intersect(const set& left, const set& right, set& out) {
     out.clear();
     out.reserve(std::min(left.size(), right.size()));
 
     std::size_t left_index = 0;
     std::size_t right_index = 0;
-
     while (left_index < left.size() && right_index < right.size()) {
         const std::uint32_t left_sample = left[left_index].sample;
         const std::uint32_t right_sample = right[right_index].sample;
@@ -115,9 +68,8 @@ void intersect(const set& left, const set& right, set& out) {
         } else if (right_sample < left_sample) {
             ++right_index;
         } else {
-            // The sample survived both the previous selection and this new
-            // cell. Its objective contribution is additive across selected
-            // cells, so preserve the sample id and sum the two scores.
+            // This sample belongs to both sets. Keep it and accumulate the
+            // score contributed by the newly selected cell.
             out.push_back(element{left_sample,
                                   left[left_index].score +
                                       right[right_index].score});
@@ -128,50 +80,11 @@ void intersect(const set& left, const set& right, set& out) {
 }
 
 // --------------------------------------------------------------------------
-// State dominance
-// --------------------------------------------------------------------------
-
-// Inserts `candidate` into a bucket of states that all use the same columns.
-//
-// For the same used-column mask, candidate X can be discarded when existing
-// Y has a superset of X's samples and at least as much accumulated score for
-// every sample in X. Any future cell intersects both states with the same
-// sample set and adds the same cell score to shared samples. Thus Y continues
-// to dominate every possible completion of X. With equal sample sets, the
-// element-wise greater score vector is the dominating state.
-//
-// Returns true if the candidate was inserted. When false, candidate remains
-// owned by the caller and is discarded there.
-bool insert_with_dominance(std::vector<search_state>& bucket,
-                           search_state&& candidate) {
-    // First check whether an existing state already covers the candidate.
-    // This also handles equality without accidentally erasing both copies.
-    for (const search_state& existing : bucket) {
-        if (dominates(candidate.common_elements, existing.common_elements)) {
-            return false;
-        }
-    }
-
-    // The candidate is not dominated. Remove every old state it covers, then
-    // keep the candidate as a score-aware maximal representative.
-    std::erase_if(bucket, [&](const search_state& existing) {
-        return dominates(existing.common_elements, candidate.common_elements);
-    });
-
-    bucket.push_back(std::move(candidate));
-    return true;
-}
-
-// --------------------------------------------------------------------------
 // Defensive input validation
 // --------------------------------------------------------------------------
 
-// Checks the documented input invariants before the search relies on them.
-//
-// Each cell may assign a different score to the same sample. The solver only
-// requires every individual score to be finite and non-negative, because it
-// adds scores when intersecting selected cells and uses that non-negativity
-// in its dominance rule.
+// Checks matrix shape, matching dimensions, sample ordering, uniqueness, and
+// score values before the search relies on those invariants.
 bool valid_input(const matrix& cells,
                  std::size_t k,
                  std::size_t& column_count) {
@@ -193,20 +106,17 @@ bool valid_input(const matrix& cells,
         for (const set& cell : row) {
             bool have_previous = false;
             std::uint32_t previous_sample = 0;
-
             for (const element& item : cell) {
-                // The objective relies on sorted unique sample ids for its
-                // linear intersection and subset scans.
+                // Sorted, unique ids make every intersection deterministic
+                // and allow the linear scans below.
                 if (have_previous && item.sample <= previous_sample) {
                     return false;
                 }
                 previous_sample = item.sample;
                 have_previous = true;
 
-                // Each cell contribution must be finite and non-negative.
-                // Non-negativity ensures future cell scores cannot lower an
-                // accumulated sample score and makes score-aware dominance
-                // safe.
+                // Scores are accumulated when cells are intersected and are
+                // used in the upper bound, so reject invalid contributions.
                 if (!std::isfinite(item.score) || item.score < 0.0) {
                     return false;
                 }
@@ -218,18 +128,13 @@ bool valid_input(const matrix& cells,
 }
 
 // --------------------------------------------------------------------------
-// A greedy initial complete assignment
+// Greedy initial complete assignment
 // --------------------------------------------------------------------------
 
-// Builds a quick, valid k-cell assignment to seed the exact search.
-//
-// On each pass it scans unused rows and columns in ascending order, and picks
-// the cell that leaves the greatest accumulated score in the current intersection.
-// On the first pass, a cell itself initializes the common set. This procedure
-// is greedy rather than optimal, but k <= rows and k <= columns guarantees
-// that it can always choose k distinct cells. Empty intersections are still
-// valid assignments for the solver; the leaf learner separately rejects them
-// when deciding whether a terminal node is a valid leaf.
+// Builds a valid k-cell assignment to seed the incumbent. At each step it
+// picks the unused row/column cell that leaves the largest current
+// intersection score. The seed is only an initial answer; the depth-first
+// search remains responsible for finding the exact optimum.
 search_state greedy_seed(const matrix& cells, std::size_t k) {
     const std::size_t row_count = cells.size();
     const std::size_t column_count = cells.front().size();
@@ -247,14 +152,10 @@ search_state greedy_seed(const matrix& cells, std::size_t k) {
         set best_common;
         double best_score = -1.0;
 
-        // Choosing the first available cell even when it is empty is
-        // deliberate: it is still a valid coordinate assignment and the
-        // selection must contain exactly k cells.
         for (std::size_t row = 0; row < row_count; ++row) {
             if (used_rows[row]) {
                 continue;
             }
-
             for (std::size_t column = 0; column < column_count; ++column) {
                 if (used_columns[column]) {
                     continue;
@@ -262,7 +163,6 @@ search_state greedy_seed(const matrix& cells, std::size_t k) {
 
                 const set* common = nullptr;
                 if (picked == 0) {
-                    // There is no earlier selected cell to intersect with.
                     common = &cells[row][column];
                 } else {
                     intersect(incumbent.common_elements,
@@ -281,9 +181,9 @@ search_state greedy_seed(const matrix& cells, std::size_t k) {
             }
         }
 
-        // The dimension checks make this unreachable, but keep the helper
-        // total and avoid indexing an uninitialized choice if its contract is
-        // changed in the future.
+        // Since k fits both dimensions, an unused row and column always
+        // exist here. Retain the guard so a future dimension-contract change
+        // cannot turn the initialized indexes above into an unsafe access.
         if (!have_choice) {
             return {};
         }
@@ -295,8 +195,8 @@ search_state greedy_seed(const matrix& cells, std::size_t k) {
         incumbent.selected_cells.push_back({best_row, best_column});
     }
 
-    // Rows were visited in increasing order, but greedy choices can select a
-    // later row before an earlier one. Normalize the public result ordering.
+    // Greedy choices need not visit rows in order. Normalize the seed to the
+    // same coordinate order returned by the exact search.
     std::sort(incumbent.selected_cells.begin(),
               incumbent.selected_cells.end(),
               [](const coordinate& left, const coordinate& right) {
@@ -305,12 +205,280 @@ search_state greedy_seed(const matrix& cells, std::size_t k) {
     return incumbent;
 }
 
+// --------------------------------------------------------------------------
+// Optimistic score bound
+// --------------------------------------------------------------------------
+
+// Stores, for every future row, sample, and column, the largest single-cell
+// score that sample can receive in that column at or after that row. For a
+// partial selection needing t more cells, a surviving sample can contribute
+// at most its current score plus the t largest such scores among unused
+// columns. If it is absent from fewer than t unused columns, it cannot survive
+// the completion at all.
+//
+// The bound ignores the requirement that those t values come from distinct
+// rows. That can only make the estimate larger, so it remains optimistic and
+// safe for pruning.
+class upper_bound_table {
+public:
+    upper_bound_table(const matrix& cells, std::size_t column_count)
+        : columns_(column_count) {
+        // Build a compact sorted index for samples that occur anywhere in the
+        // matrix. Cells can contain the same sample many times, so sort and
+        // unique this temporary list once before filling the table.
+        for (const std::vector<set>& row : cells) {
+            for (const set& cell : row) {
+                for (const element& item : cell) {
+                    samples_.push_back(item.sample);
+                }
+            }
+        }
+        std::sort(samples_.begin(), samples_.end());
+        samples_.erase(std::unique(samples_.begin(), samples_.end()),
+                       samples_.end());
+
+        // The cap is expressed in double entries rather than bytes so the
+        // allocation arithmetic is checked before multiplication. An empty
+        // table is the sentinel for "search without upper-bound pruning".
+        constexpr std::size_t max_entries = std::size_t{1} << 24;
+        if (samples_.empty() || columns_ == 0 ||
+            samples_.size() > max_entries / columns_) {
+            return;
+        }
+        stride_ = samples_.size() * columns_;
+
+        if (cells.size() == std::numeric_limits<std::size_t>::max()) {
+            stride_ = 0;
+            return;
+        }
+        const std::size_t layer_count = cells.size() + 1;
+        if (layer_count > max_entries / stride_) {
+            stride_ = 0;
+            return;
+        }
+
+        best_.assign(layer_count * stride_, -1.0);
+
+        // Fill backwards. Layer r begins as layer r+1, then includes the
+        // maximum contribution available from cells in row r. It therefore
+        // answers queries over all candidate rows >= r in constant time per
+        // sample/column pair.
+        for (std::size_t row = cells.size(); row-- > 0;) {
+            std::copy_n(best_.begin() + (row + 1) * stride_, stride_,
+                        best_.begin() + row * stride_);
+            for (std::size_t column = 0; column < columns_; ++column) {
+                for (const element& item : cells[row][column]) {
+                    double& slot = best_[row * stride_ +
+                                         index_of(item.sample) * columns_ +
+                                         column];
+                    slot = std::max(slot, item.score);
+                }
+            }
+        }
+    }
+
+    // Returns true only when the optimistic score bound can strictly beat
+    // `target`. A false result proves that no completion of this path is
+    // better than the incumbent. If no table was allocated, conservatively
+    // return true so the caller explores the path without pruning.
+    bool can_beat(const set& current,
+                  std::uint32_t used_columns,
+                  std::size_t needed,
+                  std::size_t first_row,
+                  double target) const {
+        if (best_.empty()) {
+            return true;
+        }
+
+        double total_bound = 0.0;
+        std::array<double, 20> column_scores{};
+        for (const element& current_sample : current) {
+            const double* future_scores =
+                best_.data() + first_row * stride_ +
+                index_of(current_sample.sample) * columns_;
+
+            std::size_t available_count = 0;
+            for (std::size_t column = 0; column < columns_; ++column) {
+                const bool unused =
+                    (used_columns & (std::uint32_t{1} << column)) == 0;
+                if (unused && future_scores[column] >= 0.0) {
+                    column_scores[available_count++] = future_scores[column];
+                }
+            }
+
+            // A sample absent from enough future columns cannot occur in a
+            // full completion, so it contributes zero to this upper bound.
+            if (available_count < needed) {
+                continue;
+            }
+
+            std::partial_sort(column_scores.begin(),
+                              column_scores.begin() + needed,
+                              column_scores.begin() + available_count,
+                              std::greater<>{});
+            double sample_bound = current_sample.score;
+            for (std::size_t i = 0; i < needed; ++i) {
+                sample_bound += column_scores[i];
+            }
+            total_bound += sample_bound;
+
+            // The objective is a sum of non-negative contributions. Once
+            // the partial upper-bound total exceeds the target, later
+            // samples can only increase it, so return early.
+            if (total_bound > target) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    // The constructor inserts every sample before any query, so lower_bound
+    // always finds the requested id. The returned offset selects that sample's
+    // contiguous block of per-column entries in one table layer.
+    std::size_t index_of(std::uint32_t sample) const {
+        return static_cast<std::size_t>(
+            std::lower_bound(samples_.begin(), samples_.end(), sample) -
+            samples_.begin());
+    }
+
+    std::size_t columns_;
+    std::size_t stride_ = 0;
+    std::vector<std::uint32_t> samples_;
+    std::vector<double> best_;
+};
+
+// --------------------------------------------------------------------------
+// Exact depth-first search
+// --------------------------------------------------------------------------
+
+class depth_first_search {
+public:
+    depth_first_search(const matrix& cells,
+                       std::size_t k,
+                       std::size_t column_count)
+        : cells_(cells),
+          k_(k),
+          columns_(column_count),
+          bounds_(cells, column_count),
+          incumbent_(greedy_seed(cells, k)),
+          buffers_(k, std::vector<set>(column_count)) {
+        path_.reserve(k_);
+    }
+
+    search_state run() {
+        // No cell has been selected at the root. `common` is deliberately an
+        // empty placeholder; the first chosen cell initializes the real set.
+        const set empty;
+        explore(empty, 0, 0);
+        return std::move(incumbent_);
+    }
+
+private:
+    struct child {
+        double score;
+        std::size_t column;
+    };
+
+    // Enumerates completions in increasing row order. Recursion depth is at
+    // most k because every recursive call selects one cell. Within a row,
+    // cells are tried from highest immediate intersection score to lowest.
+    void explore(const set& common,
+                 std::uint32_t used_columns,
+                 std::size_t first_row) {
+        const std::size_t picked = path_.size();
+        const std::size_t needed = k_ - picked;
+        const std::size_t last_start_row = cells_.size() - needed;
+
+        for (std::size_t row = first_row; row <= last_start_row; ++row) {
+            // As row moves forward, the available suffix only gets smaller.
+            // Therefore, once its optimistic bound cannot beat the incumbent,
+            // no later starting row in this loop can beat it either.
+            if (picked != 0 &&
+                !bounds_.can_beat(common, used_columns, needed, row,
+                                  incumbent_.total_score)) {
+                return;
+            }
+
+            std::array<child, 20> children{};
+            std::size_t child_count = 0;
+            for (std::size_t column = 0; column < columns_; ++column) {
+                const std::uint32_t column_bit =
+                    std::uint32_t{1} << column;
+                if ((used_columns & column_bit) != 0) {
+                    continue;
+                }
+
+                // Each active recursion depth owns a reusable buffer for each
+                // column. A child may recurse without overwriting a sibling's
+                // prepared set at this depth.
+                set& next_common = buffers_[picked][column];
+                if (picked == 0) {
+                    next_common = cells_[row][column];
+                } else {
+                    intersect(common, cells_[row][column], next_common);
+                }
+                children[child_count++] = {
+                    result::weighted_sum(next_common), column};
+            }
+
+            // Exploring the most promising child first tends to raise the
+            // incumbent early, which makes the admissible bound more useful.
+            std::sort(children.begin(), children.begin() + child_count,
+                      [](const child& left, const child& right) {
+                          return left.score > right.score;
+                      });
+
+            for (std::size_t child_index = 0;
+                 child_index < child_count;
+                 ++child_index) {
+                const std::size_t column = children[child_index].column;
+                const set& next_common = buffers_[picked][column];
+                path_.push_back({row, column});
+
+                if (needed == 1) {
+                    // This child is a complete k-cell assignment. Keep it
+                    // only when it strictly improves the incumbent; ties may
+                    // resolve to either assignment under the public contract.
+                    if (children[child_index].score > incumbent_.total_score) {
+                        incumbent_.total_score = children[child_index].score;
+                        incumbent_.common_elements = next_common;
+                        incumbent_.selected_cells = path_;
+                    }
+                } else {
+                    const std::uint32_t next_mask =
+                        used_columns | (std::uint32_t{1} << column);
+                    if (bounds_.can_beat(next_common, next_mask, needed - 1,
+                                         row + 1,
+                                         incumbent_.total_score)) {
+                        explore(next_common, next_mask, row + 1);
+                    }
+                }
+
+                path_.pop_back();
+            }
+        }
+    }
+
+    const matrix& cells_;
+    std::size_t k_;
+    std::size_t columns_;
+    upper_bound_table bounds_;
+    search_state incumbent_;
+    std::vector<coordinate> path_;
+
+    // Reusable intersection buffers are indexed by current path depth and
+    // candidate column. This avoids allocating a fresh set for every branch
+    // and preserves each active recursion level's child data.
+    std::vector<std::vector<set>> buffers_;
+};
+
 } // namespace
 
-// Returns the sum of the accumulated sample scores in `elements`.
+// Returns the sum of accumulated sample scores in `elements`.
 //
-// Callers of solve() provide finite non-negative contributions. This small public
-// helper does not revalidate its input and, as declared, does not throw.
+// solve() validates matrix records before using this helper. This public
+// function itself is noexcept and does not repeat that validation.
 double result::weighted_sum(const set& elements) noexcept {
     double sum = 0.0;
     for (const element& item : elements) {
@@ -319,139 +487,17 @@ double result::weighted_sum(const set& elements) noexcept {
     return sum;
 }
 
-// --------------------------------------------------------------------------
-// Exact bitmask dynamic program
-// --------------------------------------------------------------------------
-
 result solve(const matrix& cells, std::size_t k) {
     std::size_t column_count = 0;
     if (!valid_input(cells, k, column_count)) {
         return {};
     }
 
-    const std::size_t row_count = cells.size();
+    search_state best = depth_first_search(cells, k, column_count).run();
 
-    // A mask records which columns are already represented. The public cap of
-    // 20 columns makes this shift safe and bounds the number of buckets at
-    // 2^20.
-    const std::uint32_t mask_count = std::uint32_t{1} << column_count;
-
-    // `current[mask]` holds partial selections built from rows already
-    // processed. `next[mask]` will hold selections after also considering the
-    // current row. Separate layers ensure a row can contribute at most one
-    // selected cell.
-    std::vector<std::vector<search_state>> current(mask_count);
-    std::vector<std::vector<search_state>> next(mask_count);
-
-    // The empty selection has no common set yet. It is different from a
-    // non-empty selection whose intersection happens to be empty, so picked
-    // count (the mask popcount) controls how the first cell is handled.
-    current[0].push_back(search_state{});
-
-    // Cache the number of selected columns per mask; this is queried in the
-    // inner loop many times.
-    std::vector<std::size_t> picked_by_mask(mask_count, 0);
-    for (std::uint32_t mask = 1; mask < mask_count; ++mask) {
-        picked_by_mask[mask] = static_cast<std::size_t>(std::popcount(mask));
-    }
-
-    // A complete k-cell assignment is always available from greedy_seed().
-    // It provides an initial answer; the exact search replaces it whenever a
-    // strictly better complete assignment is found. It cannot safely prune
-    // partial states because later cells add score to surviving samples.
-    search_state incumbent = greedy_seed(cells, k);
-
-    for (std::size_t row = 0; row < row_count; ++row) {
-        const std::size_t rows_after = row_count - row - 1;
-
-        // `next` still contains the layer from two rows ago after the prior
-        // swap. Empty every bucket before writing this row's transitions.
-        for (std::vector<search_state>& bucket : next) {
-            bucket.clear();
-        }
-
-        for (std::uint32_t mask = 0; mask < mask_count; ++mask) {
-            const std::size_t picked = picked_by_mask[mask];
-            if (picked > k || current[mask].empty()) {
-                continue;
-            }
-
-            // States can be moved to the skip transition only after all
-            // select transitions have read them. The current layer is never
-            // used again after this row finishes.
-            for (search_state& partial : current[mask]) {
-                // Select this row's cell in one previously unused column.
-                if (picked < k) {
-                    for (std::size_t column = 0;
-                         column < column_count;
-                         ++column) {
-                        const std::uint32_t column_bit =
-                            std::uint32_t{1} << column;
-                        if ((mask & column_bit) != 0) {
-                            continue;
-                        }
-
-                        const std::size_t picked_after = picked + 1;
-                        const std::size_t still_needed = k - picked_after;
-                        if (still_needed > rows_after) {
-                            // Even if every later row contributes, this
-                            // branch cannot reach exactly k selected cells.
-                            continue;
-                        }
-
-                        const set& cell = cells[row][column];
-                        search_state candidate;
-
-                        if (picked == 0) {
-                            // The first cell initializes the intersection; it
-                            // must not be intersected with the empty-set
-                            // placeholder in the empty-selection state.
-                            candidate.common_elements = cell;
-                        } else {
-                            intersect(partial.common_elements,
-                                      cell,
-                                      candidate.common_elements);
-                        }
-
-                        candidate.selected_cells = partial.selected_cells;
-                        candidate.selected_cells.push_back({row, column});
-
-                        if (picked_after == k) {
-                            // A complete assignment's objective value is the
-                            // sum of its accumulated sample scores. Partial
-                            // states cannot be compared with this total
-                            // because later selected cells add more score.
-                            candidate.total_score = result::weighted_sum(
-                                candidate.common_elements);
-                            if (candidate.total_score > incumbent.total_score) {
-                                incumbent = std::move(candidate);
-                            }
-                        } else {
-                            const std::uint32_t next_mask = mask | column_bit;
-                            insert_with_dominance(next[next_mask],
-                                                  std::move(candidate));
-                        }
-                    }
-                }
-
-                // Skip this row. There must be enough later rows left to
-                // provide every still-needed cell. The same state is moved
-                // because no subsequent transition reads `partial`.
-                if (k - picked <= rows_after) {
-                    insert_with_dominance(next[mask], std::move(partial));
-                }
-            }
-        }
-
-        // Advance to the layer that includes the row just considered.
-        current.swap(next);
-    }
-
-    // The greedy seed guarantees this has exactly k distinct coordinates.
-    // The exact search replaces it only with a strictly heavier assignment.
     result answer;
-    answer.common_elements = std::move(incumbent.common_elements);
-    answer.selected_cells = std::move(incumbent.selected_cells);
+    answer.common_elements = std::move(best.common_elements);
+    answer.selected_cells = std::move(best.selected_cells);
     answer.k = answer.selected_cells.size();
     return answer;
 }

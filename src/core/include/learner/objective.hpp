@@ -30,34 +30,32 @@
 // Exact solver outline for learner/objective.cpp:
 //   1. Validate the rectangular shape, column cap, k, sorted unique cell
 //      records, and finite non-negative scores. Invalid input returns {}.
-//   2. Seed the incumbent with a greedy valid k-cell assignment. Repeatedly
-//      choose the unused row/column cell with the heaviest intersection with
-//      the current common set; the first chosen cell initializes that set.
-//      A zero-weight/empty intersection is still a valid assignment seed.
-//   3. Process rows in order with rolling DP layers. A state contains a mask
-//      of used columns, the current common set with per-sample accumulated
-//      scores, and the selected coordinates. From each state, either skip
-//      this row or select one cell in an unused column. Prune transitions
-//      that cannot still reach exactly k selections with the remaining rows.
-//   4. For a nonempty selection, intersect the current common set with the
-//      added cell using a linear two-pointer scan by sample index. For each
-//      surviving sample, add the new cell's score to its accumulated score.
-//   5. For states with the same used-column mask, discard a state only when
-//      another state has a superset of its samples and an equal-or-greater
-//      accumulated score for every sample in the smaller set. Future
-//      intersections preserve this dominance relation and add the same
-//      future cell scores to samples shared by both states.
-//   6. Do not prune a partial state by its current total score: another cell
-//      adds score to surviving samples, so a partial total may increase.
-//      Complete k-cell states compete directly for the incumbent and are not
-//      added to the DP layer. Return the best complete assignment, with its
-//      coordinates sorted by row and k set to the number selected.
+//   2. Seed the incumbent with a greedy valid k-cell assignment. At each
+//      step choose the unused row/column cell that leaves the greatest score
+//      in the current intersection. The seed is only an initial answer; it
+//      does not constrain the exact search.
+//   3. Build an optional upper-bound table. For every suffix of rows, sample,
+//      and column, store that sample's largest cell score available in that
+//      column. The table is omitted if it would exceed 2^24 double entries
+//      (128 MiB); omitting it disables pruning but does not change results.
+//   4. Search depth first. Selections use increasing row indexes, and each
+//      row's available columns are visited in descending immediate score.
+//      The path has at most k coordinates. Reusable per-depth/per-column
+//      buffers hold child intersections while recursion is active.
+//   5. For a nonempty selection, intersect the current common set with the
+//      child cell using a linear two-pointer scan. Each surviving sample
+//      receives the sum of its accumulated score and the child cell score.
+//   6. Bound a partial path by adding, for every surviving sample, its
+//      current score and the `needed` largest possible contributions from
+//      distinct unused columns. The bound ignores distinct-row conflicts,
+//      making it optimistic. Prune only when that upper bound cannot
+//      strictly beat the incumbent. Return the best complete assignment,
+//      with coordinates in increasing row order and k set to their count.
 //
-// The 20-column cap bounds the number of used-column-mask buckets, but not
-// the number of nondominated states in each bucket. That state count can grow
-// with the number of rows, so runtime and memory use may still grow
-// substantially with larger matrices. This file declares only; implementation
-// belongs in learner/objective.cpp.
+// At most k recursive levels are active. The optional bound table is capped
+// at 2^24 double entries (128 MiB); the reusable child-intersection buffers
+// and input matrix require additional memory. This file declares only;
+// implementation belongs in learner/objective.cpp.
 // =========================================================================
 
 #ifndef EQUINOX_LEARNER_OBJECTIVE_HPP
@@ -120,9 +118,9 @@ struct result {
 // the default result. A valid assignment may have an empty common_elements;
 // callers decide whether that is acceptable for their use.
 //
-// The number of used-column-mask buckets is bounded by 2^20, but each bucket
-// can hold multiple nondominated states and that count can grow with the row
-// count. Record scores must be finite and non-negative. Cell records must be
+// The bound table is capped at 2^24 double entries; if it is too large, the
+// solver remains exact but explores without upper-bound pruning. Record
+// scores must be finite and non-negative. Cell records must be
 // sorted by sample and unique. A sample may have different scores in
 // different cells; those scores are summed as selected cells are
 // intersected.
