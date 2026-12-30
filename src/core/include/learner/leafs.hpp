@@ -3,9 +3,9 @@
 // =========================================================================
 //
 // The training side of the leafs (<leafs.hpp>). learner::leafs evaluates one
-// terminal branch at a time and appends each valid learned leaf to a model
-// owned by learner::tree. It does NOT keep the model: the caller supplies the
-// destination to add_leaf().
+// terminal branch at a time and appends each valid learned leaf to the model
+// destination owned by learner::tree. It does NOT own the model: it keeps a
+// reference to the destination supplied at construction.
 //
 // Names: inside namespace equinox::learner, `leafs` means the class
 // declared HERE; the model must be written equinox::leafs.
@@ -79,27 +79,33 @@ public:
     // The report must outlive this helper. add_leaf() updates it only after a
     // valid leaf has been fully computed and appended.
     //
-    // Implement: initialize data_ with data, weights_ with sample_weights,
-    // hyperparams_ with params, and report_ with tree_report, in that order.
+    // Implement: initialize data_ with data, hyperparams_ with params,
+    // report_ with tree_report, and destination_ with destination, in that
+    // order.
     leafs(const equinox::dataset& data,
-          const weights& sample_weights,
           const hyperparams& params,
-          report& tree_report);
+          report& tree_report,
+          equinox::leafs& destination);
 
     // Deleted so that a temporary cannot leave a dangling reference.
-    leafs(const equinox::dataset&&, const weights&, const hyperparams&, report&) = delete;
-    leafs(const equinox::dataset&, const weights&&, const hyperparams&, report&) = delete;
-    leafs(const equinox::dataset&, const weights&, const hyperparams&&, report&) = delete;
+    leafs(const equinox::dataset&&, const hyperparams&,
+          report&, equinox::leafs&) = delete;
+    leafs(const equinox::dataset&, const hyperparams&&,
+          report&, equinox::leafs&) = delete;
+    leafs(const equinox::dataset&, const hyperparams&,
+          report&, equinox::leafs&&) = delete;
 
     // Consumes the objective result already computed for one terminal branch
-    // and, if it has a valid complete binding, appends that leaf to
-    // `destination`. It does not build a matrix or call objective::solve.
+    // and, if it has a valid complete binding, appends that leaf to the
+    // destination bound to this learner. It does not build a matrix or call
+    // objective::solve.
     //
     // `contexts[i]` is the path context for dataset sample i. Samples in the
     // objective's common set reached this leaf, and row i in the objective
     // matrix means derived_concepts[i] in each of their contexts.
-    // `destination` was constructed with hyperparams_.goal_concepts and is
-    // owned by learner::tree, not by this helper.
+    // destination_ was constructed with hyperparams_.goal_concepts and is
+    // owned by learner::tree. This helper keeps a reference to it so the node
+    // learner can call add_leaf() directly through its learner reference.
     //
     // `matching` is the result solved for this branch by its parent while
     // evaluating a split. Each selected coordinate is {row, column}: the
@@ -114,7 +120,6 @@ public:
     // the number of those distinct samples, and leaf_count increases by one.
     // These report changes happen only after the model leaf is appended.
     std::optional<std::uint32_t> add_leaf(
-        equinox::leafs& destination,
         const std::vector<context>& contexts,
         const objective::result& matching);
 
@@ -122,15 +127,16 @@ private:
     // The training samples. Not owned.
     const equinox::dataset& data_;
 
-    // The training weights. Not owned; one per sample in data_.
-    const weights& weights_;
-
     // The settings. Not owned.
     const hyperparams& hyperparams_;
 
     // The tree-level report being accumulated during leaf construction.
     // Not owned; it is supplied by and must outlive the owning tree learner.
     report& report_;
+
+    // The model being assembled. Not owned; it is created before this helper
+    // and moved into the completed tree after node learning has finished.
+    equinox::leafs& destination_;
 };
 
 } // namespace equinox::learner

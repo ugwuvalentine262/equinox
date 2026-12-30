@@ -9,7 +9,6 @@
 // ============================================================================
 
 #include <exception>   // std::exception
-#include <functional>  // std::function callback type
 #include <iostream>    // std::clog
 #include <utility>     // std::move
 
@@ -55,30 +54,18 @@ equinox::tree tree::learn(report& _report) const {
         // alive until the final model constructor has moved them into the model.
         equinox::leafs leaf_destination(hyperparams_.goal_concepts);
         leafs leaf_helper(
-            dataset_, weights_,
+            dataset_,
             static_cast<const leafs::hyperparams&>(hyperparams_),
-            static_cast<leafs::report&>(_report));
-
-        // nodes::learn invokes this callback exactly when it finalizes a
-        // terminal node. The leaf helper consumes the inherited objective
-        // result and contexts. The branch sample list and objective score are
-        // not callback inputs: common_elements supplies the correct samples, and
-        // mean dataset certainty supplies the stored leaf score.
-        nodes::leaf_callback on_leaf =
-            [&](const std::vector<context>& contexts,
-                const objective::result& matching) {
-                return leaf_helper.add_leaf(leaf_destination,
-                                            contexts,
-                                            matching);
-            };
+            static_cast<leafs::report&>(_report),
+            leaf_destination);
 
         // Train the packed node stream. Pass only the nodes report base so the
         // node learner cannot reset or overwrite the leaf report accumulated by
-        // the callback above.
+        // direct calls into leaf_helper during terminal-node handling.
         nodes node_helper(
             dataset_, weights_, hyperparams_.goal_concepts,
             static_cast<const nodes::hyperparams&>(hyperparams_),
-            std::move(on_leaf));
+            leaf_helper);
         equinox::nodes learned_nodes =
             node_helper.learn(static_cast<nodes::report&>(_report));
 

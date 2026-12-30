@@ -6,8 +6,8 @@
 // records only samples whose target value occurs in the overlap between that
 // goal position's configured input concept and the cell's path-derived
 // concept. Its score is the sample's training weight divided by the number of
-// constants in that overlap. The terminal leaf callback receives the
-// matching produced here and does not rebuild it.
+// constants in that overlap. The node learner passes the matching produced
+// here directly to the leaf learner, which does not rebuild it.
 // ============================================================================
 
 #include "objective_utils.hpp"

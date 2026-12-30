@@ -39,15 +39,15 @@ namespace equinox::learner {
 
 // Bind the leaf helper to the objects owned by the tree learner. These are
 // references by design: constructing the helper copies no training data,
-// weights, configuration, or report state.
+// weights, configuration, report state, or destination model.
 leafs::leafs(const equinox::dataset& data,
-             const weights& sample_weights,
              const hyperparams& params,
-             report& tree_report)
+             report& tree_report,
+             equinox::leafs& destination)
     : data_(data),
-      weights_(sample_weights),
       hyperparams_(params),
-      report_(tree_report) {}
+      report_(tree_report),
+      destination_(destination) {}
 
 // Append one terminal branch as a model leaf when its inherited objective
 // result gives a complete and supported binding. Every check and every value
@@ -55,7 +55,6 @@ leafs::leafs(const equinox::dataset& data,
 // add_ succeeds, the remaining report updates are non-allocating scalar
 // increments, so a failed or invalid candidate cannot leave a partial report.
 std::optional<std::uint32_t> leafs::add_leaf(
-    equinox::leafs& destination,
     const std::vector<context>& contexts,
     const objective::result& matching) {
     // The model's arity comes from its shared goal-concept vector. The
@@ -64,7 +63,7 @@ std::optional<std::uint32_t> leafs::add_leaf(
     // learner's normal validation path.
     const std::size_t arity = data_.goal_arity();
     if (arity == 0 || hyperparams_.goal_concepts.size() != arity ||
-        destination.goal_concepts_.size() != arity) {
+        destination_.goal_concepts_.size() != arity) {
         return std::nullopt;
     }
 
@@ -180,7 +179,7 @@ std::optional<std::uint32_t> leafs::add_leaf(
     // add_ is the only operation that mutates the model. It may allocate and
     // throw; in that case no report value has changed. Once it returns, the
     // corresponding leaf index and both report increments are committed.
-    destination.add_(bindings, leaf_score);
+    destination_.add_(bindings, leaf_score);
     ++report_.leaf_count;
     report_.correct_count += matching.common_elements.size();
     return leaf_index;

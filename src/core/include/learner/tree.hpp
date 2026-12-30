@@ -135,15 +135,14 @@ public:
     //   2. Construct a local equinox::leafs destination using
     //      hyperparams_.goal_concepts. Construct a learner::leafs helper
     //      bound to dataset_, weights_, hyperparams_ and
-    //      static_cast<leafs::report&>(_report).
+    //      static_cast<leafs::report&>(_report), plus the destination model.
     //   3. Construct learner::nodes with dataset_, weights_,
     //      hyperparams_.goal_concepts, the nodes::hyperparams base, and a
-    //      callback capturing the destination and leaf helper. For each
-    //      terminal branch, call leaf_helper.add_leaf(destination, contexts,
-    //      matching), passing the contexts and objective result inherited
-    //      from the branch search. It returns that optional index to the node
-    //      learner. The node learner writes a valid or invalid terminal node
-    //      based on whether the callback returned an index.
+    //      reference to the leaf helper. For each terminal branch, the nodes
+    //      learner calls leaf_helper.add_leaf(contexts, matching), passing
+    //      the contexts and objective result inherited from the branch
+    //      search. It returns that optional index to the node learner, which
+    //      writes a valid or invalid terminal node accordingly.
     //   4. Call nodes_learner.learn(static_cast<nodes::report&>(_report)) to
     //      produce the node stream and populate node_count and test_count.
     //      add_leaf() increments leaf_count and adds the matching common-set

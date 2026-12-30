@@ -9,8 +9,8 @@
 // objective matching and score for both branches are calculated while the
 // candidate is being evaluated. If that candidate is later accepted, those
 // exact matching results travel with their child branches. A terminal node
-// passes its inherited result to the leaf callback; it does not solve the
-// objective again.
+// passes its inherited result directly to the leaf learner; it does not solve
+// the objective again.
 // ============================================================================
 
 #include <algorithm>  // std::sort
@@ -227,12 +227,12 @@ nodes::nodes(const equinox::dataset& data,
              const weights& sample_weights,
              const equinox::goal_concept_vector& goal_concepts,
              const hyperparams& params,
-             leaf_callback on_leaf)
+             leafs& leaf_learner)
     : data_(data),
       weights_(sample_weights),
       goal_concepts_(goal_concepts),
       hyperparams_(params),
-      on_leaf_(std::move(on_leaf)) {}
+      leaf_learner_(leaf_learner) {}
 
 equinox::nodes nodes::learn(report& _report) {
     // Reuse of a report must not preserve counters from an earlier tree.
@@ -336,8 +336,8 @@ equinox::nodes nodes::learn(report& _report) {
             best->combined_score > 0.0;
 
         if (!best || (!improves_score && !extends_partial_binding)) {
-            const std::optional<std::uint32_t> leaf_index = on_leaf_(
-                contexts, inherited_matching);
+            const std::optional<std::uint32_t> leaf_index =
+                leaf_learner_.add_leaf(contexts, inherited_matching);
 
             if (leaf_index.has_value()) {
                 require_node_range(position,

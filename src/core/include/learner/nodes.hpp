@@ -19,8 +19,6 @@
 #include <vector>       // std::vector
 
 #include <cstddef>      // std::size_t
-#include <functional>   // std::function
-#include <optional>     // std::optional
 
 #include <learner/objective.hpp> // objective::result from parent split scoring
 #include <nodes.hpp>    // equinox::nodes
@@ -121,48 +119,32 @@ public:
         std::size_t test_count = 0;
     };
 
-    // Called once for every terminal node, when it is not split further.
-    //     contexts  one per dataset sample, indexed by sample index. The
-    //               samples in matching.common_elements reached this node.
-    //     matching  objective result computed for this branch when its
-    //               parent split was evaluated (empty/no solution at root).
-    // Returns the index of the valid leaf just added, or nullopt when the
-    // inherited matching is incomplete or its common sample set is empty.
-    // The callback must use the supplied matching and must NOT solve the
-    // objective again. The node learner writes a valid leaf node only for an
-    // index; nullopt writes an invalid leaf node and adds no leaf record. Do
-    // not keep references to arguments after returning.
-    using leaf_callback = std::function<std::optional<std::uint32_t>(
-        const std::vector<context>& contexts,
-        const objective::result& matching)>;
-
     // Binds the learner to its training inputs. Nothing is copied or
-    // checked, so the dataset, sample weights, goal-concept vector, and
-    // hyperparameters must outlive this object.
+    // checked, so the dataset, sample weights, goal-concept vector,
+    // hyperparameters, and leaf learner must outlive this object.
     // sample_weights has one entry per sample of data and sums to 1.
-    // on_leaf is kept by value and must not be empty (not checked).
     //
     // Implement: initialize data_, weights_, goal_concepts_, hyperparams_ and
-    // on_leaf_ (std::move), in that order. Empty body.
+    // leaf_learner_, in that order. Empty body.
     nodes(const equinox::dataset& data,
           const weights& sample_weights,
           const equinox::goal_concept_vector& goal_concepts,
           const hyperparams& params,
-          leaf_callback on_leaf);
+          leafs& leaf_learner);
 
     // Deleted so that a temporary cannot leave a dangling reference.
     nodes(const equinox::dataset&&, const weights&,
           const equinox::goal_concept_vector&, const hyperparams&,
-          leaf_callback) = delete;
+          leafs&) = delete;
     nodes(const equinox::dataset&, const weights&&,
           const equinox::goal_concept_vector&, const hyperparams&,
-          leaf_callback) = delete;
+          leafs&) = delete;
     nodes(const equinox::dataset&, const weights&,
           const equinox::goal_concept_vector&&, const hyperparams&,
-          leaf_callback) = delete;
+          leafs&) = delete;
     nodes(const equinox::dataset&, const weights&,
           const equinox::goal_concept_vector&, const hyperparams&&,
-          leaf_callback) = delete;
+          leafs&) = delete;
 
     // Learns the nodes and returns them. The caller owns the result.
     // _report is reset first, then filled.
@@ -224,8 +206,9 @@ public:
     //      positions. The recursive helper returns the first free bit
     //      after its complete subtree, so siblings and ancestors never
     //      overlap. Write the parent after both child positions are known.
-    //   6. For a terminal node, always call on_leaf_(contexts, matching). The
-    //      callback uses this already-solved branch result; it never rebuilds
+    //   6. For a terminal node, call
+    //      leaf_learner_.add_leaf(contexts, matching) directly. The leaf
+    //      learner uses this already-solved branch result; it never rebuilds
     //      the matrix or calls objective::solve. If it returns an index, write
     //      a valid leaf node with that index. If it returns nullopt, write an
     //      invalid leaf node with index 0.
@@ -270,8 +253,9 @@ private:
     // The settings. Not owned.
     const hyperparams& hyperparams_;
 
-    // Adds a leaf and returns its index.
-    leaf_callback on_leaf_;
+    // Appends valid terminal leaves and updates the leaf portion of the tree
+    // report. The tree learner owns the helper and guarantees its lifetime.
+    leafs& leaf_learner_;
 };
 
 } // namespace equinox::learner
