@@ -177,10 +177,12 @@ double branch_score(const goal_matching::result& matching) noexcept {
 // partial matching using every available row. Otherwise it binds every goal
 // position.
 goal_matching::result solve_branch(const goal_matching::matrix& cells,
-                                   const goal_matching& matcher) {
+                                   const goal_matching& matcher,
+                                   goal_matching::hyperparams::cumulative_report&
+                                       report) {
     // Reuse the node learner's configured matcher so the table-memory and
     // per-solve time limits flow from the inherited hyperparameters.
-    return matcher.solve(cells);
+    return matcher.solve(cells, report);
 }
 
 // Scores one candidate after partitioning the current node's samples.
@@ -196,7 +198,9 @@ bool evaluate_candidate(split_candidate& candidate,
                         const equinox::goal_concept_vector& goal_concepts,
                         const weights& sample_weights,
                         std::uint32_t min_samples_leaf,
-                        const goal_matching& matcher) {
+                        const goal_matching& matcher,
+                        goal_matching::hyperparams::cumulative_report&
+                            report) {
     applied_test applied(contexts, candidate.predicate);
     applied.partition(samples, candidate.left_samples,
                       candidate.right_samples);
@@ -220,8 +224,8 @@ bool evaluate_candidate(split_candidate& candidate,
     const goal_matching::matrix right_cells = make_goal_matching_matrix(
         data, goal_concepts, sample_weights, candidate.right_samples, contexts);
 
-    candidate.left_matching = solve_branch(left_cells, matcher);
-    candidate.right_matching = solve_branch(right_cells, matcher);
+    candidate.left_matching = solve_branch(left_cells, matcher, report);
+    candidate.right_matching = solve_branch(right_cells, matcher, report);
 
     candidate.left_score = branch_score(candidate.left_matching);
     candidate.right_score = branch_score(candidate.right_matching);
@@ -350,7 +354,8 @@ equinox::nodes nodes::learn(report& _report) {
                                             leaf_learner_.hyperparams_.goal_concepts,
                                             weights_,
                                             hyperparams_.min_samples_leaf,
-                                            matcher_)) {
+                                            matcher_,
+                                            _report)) {
                         continue;
                     }
 

@@ -336,6 +336,9 @@ public:
         if (samples_.empty() || columns_ == 0 ||
             static_cast<std::uint64_t>(samples_.size()) >
                 max_entries / static_cast<std::uint64_t>(columns_)) {
+            if (!samples_.empty() && columns_ != 0) {
+                limit_exceeded_ = true;
+            }
             return;
         }
         const std::uint64_t stride =
@@ -354,6 +357,9 @@ public:
             static_cast<std::uint64_t>(cells.size()) + 1;
         const bool full_table_fits_cap =
             can_index_layers && layer_count <= max_entries / stride;
+        if (!full_table_fits_cap) {
+            limit_exceeded_ = true;
+        }
 
         if (full_table_fits_cap) {
             const std::uint64_t full_entries = layer_count * stride;
@@ -429,6 +435,8 @@ public:
             }
         }
     }
+
+    bool limit_exceeded() const noexcept { return limit_exceeded_; }
 
     // Returns true only when the optimistic score bound can strictly beat
     // `target`. A false result proves that no completion of this path is
@@ -521,6 +529,7 @@ private:
     std::size_t columns_;
     std::size_t stride_ = 0;
     bool suffix_layers_ = false;
+    bool limit_exceeded_ = false;
     std::vector<std::uint32_t> samples_;
     std::vector<double> best_;
 };
@@ -698,6 +707,18 @@ goal_matching::goal_matching(const hyperparams& params) noexcept
 
 goal_matching::result goal_matching::solve(
     const goal_matching::matrix& cells) const {
+    return solve_impl(cells, nullptr);
+}
+
+goal_matching::result goal_matching::solve(
+    const goal_matching::matrix& cells,
+    goal_matching::hyperparams::cumulative_report& report) const {
+    return solve_impl(cells, &report);
+}
+
+goal_matching::result goal_matching::solve_impl(
+    const goal_matching::matrix& cells,
+    goal_matching::hyperparams::cumulative_report* report) const {
     // One deadline bounds the complete solve call, including input checking,
     // upper-bound table construction, greedy seeding, and exact search.
     const deadline_type deadline =
@@ -711,14 +732,25 @@ goal_matching::result goal_matching::solve(
     }
 
     deadline_monitor monitor(deadline);
+    const auto note_timeout = [&]() {
+        if (report != nullptr) {
+            ++report->timeouts;
+        }
+        return goal_matching::result{};
+    };
     std::size_t column_count = 0;
-    if (!valid_input(cells, column_count, monitor) ||
-        monitor.timed_out() || !monitor.check_now()) {
-        return {};
+    if (!valid_input(cells, column_count, monitor)) {
+        return monitor.timed_out() ? note_timeout() : goal_matching::result{};
+    }
+    if (monitor.timed_out() || !monitor.check_now()) {
+        return note_timeout();
     }
     const std::size_t k = std::min(cells.size(), column_count);
 
     search_state incumbent = greedy_seed(cells, k, monitor);
+    if (monitor.timed_out()) {
+        return note_timeout();
+    }
     if (incumbent.selected_cells.size() != k) {
         return {};
     }
@@ -734,19 +766,33 @@ goal_matching::result goal_matching::solve(
     // table. If the deadline expires while preparing that table or during
     // exact search, this seed (or a better complete assignment) is returned.
     if (monitor.timed_out() || !monitor.check_now()) {
+        if (report != nullptr) {
+            ++report->timeouts;
+        }
         return make_result(std::move(incumbent));
     }
 
     upper_bound_table bounds(cells, column_count,
                              hyperparams_.bound_table_max_exponent,
                              monitor);
+    if (bounds.limit_exceeded() && report != nullptr) {
+        ++report->buffer_limit_exceeded;
+    }
     if (monitor.timed_out() || !monitor.check_now()) {
+        if (report != nullptr) {
+            ++report->timeouts;
+        }
         return make_result(std::move(incumbent));
     }
 
     depth_first_search search(cells, k, column_count, std::move(bounds),
                               std::move(incumbent), monitor);
     search_state best = search.run();
+    if (monitor.timed_out() || !monitor.check_now()) {
+        if (report != nullptr) {
+            ++report->timeouts;
+        }
+    }
     // run() retains only complete assignments in its incumbent, so its state
     // is the best solution found whether search finished exactly or timed out.
     return make_result(std::move(best));

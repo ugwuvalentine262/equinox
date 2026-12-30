@@ -118,8 +118,9 @@ public:
         hyperparams() = default;
     };
 
-    // How much work learning did. Plain data.
-    struct report {
+    // How much work learning did. Also carries the goal-matching cumulative
+    // counters inherited from goal_matching::hyperparams::cumulative_report.
+    struct report : goal_matching::hyperparams::cumulative_report {
         // Nodes in the tree, leaf nodes (valid and invalid) included.
         std::size_t node_count = 0;
 

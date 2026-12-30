@@ -44,6 +44,14 @@ equinox::tree tree::learn(report& _report) const {
         // A report supplied for reuse must not retain counts from an earlier
         // training run. Both report base subobjects are reset together here.
         _report = report{};
+        const auto reset_preserving_matching_totals = [&]() {
+            const std::size_t timeouts = _report.timeouts;
+            const std::size_t buffer_limit_exceeded =
+                _report.buffer_limit_exceeded;
+            _report = report{};
+            _report.timeouts = timeouts;
+            _report.buffer_limit_exceeded = buffer_limit_exceeded;
+        };
 
         // No root can be trained for an invalid or empty dataset. A goal-concept
         // vector with a different length from the target tuple cannot represent
@@ -87,7 +95,7 @@ equinox::tree tree::learn(report& _report) const {
                               std::move(learned_nodes),
                               std::move(leaf_destination));
         if (!learned) {
-            _report = report{};
+            reset_preserving_matching_totals();
             return {};
         }
 
@@ -97,13 +105,23 @@ equinox::tree tree::learn(report& _report) const {
         // and model assembly can all throw. Preserve the diagnostic at this
         // public boundary, then convert the failure to an empty result.
         std::clog << "tree learner failed: " << error.what() << '\n';
+        const std::size_t timeouts = _report.timeouts;
+        const std::size_t buffer_limit_exceeded =
+            _report.buffer_limit_exceeded;
         _report = report{};
+        _report.timeouts = timeouts;
+        _report.buffer_limit_exceeded = buffer_limit_exceeded;
         return {};
     } catch (...) {
         // A non-standard exception has no what() message, but it still must
         // not let a partial report or model escape the tree-learning boundary.
         std::clog << "tree learner failed: unknown exception\n";
+        const std::size_t timeouts = _report.timeouts;
+        const std::size_t buffer_limit_exceeded =
+            _report.buffer_limit_exceeded;
         _report = report{};
+        _report.timeouts = timeouts;
+        _report.buffer_limit_exceeded = buffer_limit_exceeded;
         return {};
     }
 }

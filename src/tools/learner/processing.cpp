@@ -242,6 +242,10 @@ std::string format_report(const learner_type::report* training,
             << "        \"population\": " << number(training->tree_reports.size()) << ",\n"
             // Trees the learner discarded during the whole run.
             << "        \"rejections\": " << number(training->rejections) << ",\n"
+            << "        \"goal_matching_timeouts\": "
+            << number(training->goal_matching_timeouts) << ",\n"
+            << "        \"goal_matching_buffer_limit_exceeded\": "
+            << number(training->goal_matching_buffer_limit_exceeded) << ",\n"
             << "        \"metrics\": ";
 
         // No space after these commas: that is what the format shows.

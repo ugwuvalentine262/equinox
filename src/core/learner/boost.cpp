@@ -586,6 +586,12 @@ equinox::boost boost::learn(report& _report) {
             equinox::learner::tree(dataset_, weights, hyperparams_)
                 .learn(tree_report);
 
+        // Keep matching diagnostics for every attempted tree, even when the
+        // tree learner failed or boosting later rejects the returned tree.
+        _report.goal_matching_timeouts += tree_report.timeouts;
+        _report.goal_matching_buffer_limit_exceeded +=
+            tree_report.buffer_limit_exceeded;
+
         // 5b. An empty tree means the tree learner failed: stop, and keep
         // what has been built so far.
         if (!stage) {

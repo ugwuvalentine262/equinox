@@ -57,8 +57,8 @@
 // suffix table does not fit, one all-rows maxima layer may still be used. The
 // reusable child-intersection buffers and input matrix require additional
 // memory. Search stops at the configured time limit (default 500 ms), in
-// which case solve() returns the default result. This file declares only;
-// implementation belongs in learner/goal_matching.cpp.
+// which case solve() returns the best complete assignment found so far. This
+// file declares only; implementation belongs in learner/goal_matching.cpp.
 // =========================================================================
 
 #ifndef EQUINOX_LEARNER_GOAL_MATCHING_HPP
@@ -80,6 +80,18 @@ public:
     // Matching behavior is controlled by a reference to caller-owned
     // settings. Those settings must outlive this solver instance.
     struct hyperparams {
+        // Counters collected over all matching calls made while learning one
+        // tree. nodes::report inherits this type so goal matching can update
+        // the tree's cumulative totals directly.
+        struct cumulative_report {
+            // Matching calls that reached their deadline.
+            std::size_t timeouts = 0;
+
+            // Calls whose full suffix table exceeded its 2^N entry cap.
+            // Such calls may still use the smaller all-rows fallback table.
+            std::size_t buffer_limit_exceeded = 0;
+        };
+
         struct defaults {
             static constexpr std::uint32_t bound_table_max_exponent = 20;
             static constexpr std::uint32_t time_limit_ms = 500;
@@ -172,9 +184,17 @@ public:
     // sorted by sample and unique. A sample may have different scores in
     // different cells; those scores are summed as selected cells are
     // intersected.
+    // Solve without collecting counters.
     result solve(const matrix& cells) const;
 
+    // Solve and add timeout/table-limit events to the caller's cumulative
+    // report. The report is not reset by this call.
+    result solve(const matrix& cells,
+                 hyperparams::cumulative_report& report) const;
+
 private:
+    result solve_impl(const matrix& cells,
+                      hyperparams::cumulative_report* report) const;
     const hyperparams& hyperparams_;
 };
 

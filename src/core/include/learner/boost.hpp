@@ -383,6 +383,12 @@ public:
         // is never reset when a tree succeeds.
         std::size_t rejections = 0;
 
+        // Totals from every tree-learning attempt, including trees that were
+        // rejected or failed. These are emitted at the boost-report level;
+        // per-tree JSON entries keep only their existing tree metrics.
+        std::size_t goal_matching_timeouts = 0;
+        std::size_t goal_matching_buffer_limit_exceeded = 0;
+
         // Number of training samples.
         std::size_t dataset_size = 0;
 
