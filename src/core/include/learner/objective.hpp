@@ -53,8 +53,11 @@
 //      added to the DP layer. Return the best complete assignment, with its
 //      coordinates sorted by row and k set to the number selected.
 //
-// The column cap below keeps the DP table bounded. This file declares the
-// contract only; implementation belongs in learner/objective.cpp.
+// The 20-column cap bounds the number of used-column-mask buckets, but not
+// the number of nondominated states in each bucket. That state count can grow
+// with the number of rows, so runtime and memory use may still grow
+// substantially with larger matrices. This file declares only; implementation
+// belongs in learner/objective.cpp.
 // =========================================================================
 
 #ifndef EQUINOX_LEARNER_OBJECTIVE_HPP
@@ -117,8 +120,9 @@ struct result {
 // the default result. A valid assignment may have an empty common_elements;
 // callers decide whether that is acceptable for their use.
 //
-// The exact search is exponential in the number of columns, bounded here by
-// 20. Record scores must be finite and non-negative. Cell records must be
+// The number of used-column-mask buckets is bounded by 2^20, but each bucket
+// can hold multiple nondominated states and that count can grow with the row
+// count. Record scores must be finite and non-negative. Cell records must be
 // sorted by sample and unique. A sample may have different scores in
 // different cells; those scores are summed as selected cells are
 // intersected.

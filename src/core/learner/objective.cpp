@@ -34,6 +34,8 @@
 
 namespace equinox::learner::objective {
 
+namespace {
+
 // A partial or complete assignment explored by the exact search.
 //
 // The used-column mask is not stored here: states are held in a bucket whose
@@ -47,8 +49,6 @@ struct search_state {
     std::vector<coordinate> selected_cells;
     double total_score = 0.0;
 };
-
-namespace {
 
 // --------------------------------------------------------------------------
 // Weighted sample-set operations
@@ -361,8 +361,6 @@ result solve(const matrix& cells, std::size_t k) {
     // partial states because later cells add score to surviving samples.
     search_state incumbent = greedy_seed(cells, k);
 
-    set trial_intersection;
-
     for (std::size_t row = 0; row < row_count; ++row) {
         const std::size_t rows_after = row_count - row - 1;
 
@@ -412,8 +410,7 @@ result solve(const matrix& cells, std::size_t k) {
                         } else {
                             intersect(partial.common_elements,
                                       cell,
-                                      trial_intersection);
-                            candidate.common_elements = trial_intersection;
+                                      candidate.common_elements);
                         }
 
                         candidate.selected_cells = partial.selected_cells;
