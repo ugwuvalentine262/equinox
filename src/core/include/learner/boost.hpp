@@ -95,7 +95,8 @@ public:
     //  Plain, mutable, default-constructible settings. It is derived from
     //  equinox::learner::tree::hyperparams, which provides goal-matching
     //  settings, test_budgets, min_samples_split, min_samples_leaf (see
-    //  nodes.hpp) and goal_concepts (see tree.hpp), with their defaults and
+    //  nodes.hpp), goal_concepts and max_tree_prediction (see tree.hpp and
+    //  leafs.hpp), with their defaults and
     //  the types test_budget and test_budget_list. Changing members may make
     //  them invalid; validity is queried with `operator bool`.
     // ========================================================================
@@ -112,6 +113,10 @@ public:
             static constexpr std::uint32_t max_retries = 3;
             static constexpr double        max_similarity = 0.7;
             static constexpr std::uint32_t max_population = 20;
+            // Inherited from learner::leafs::hyperparams::defaults. It is
+            // repeated here as a visible alias for the complete boost config.
+            static constexpr std::size_t max_tree_prediction =
+                equinox::learner::leafs::hyperparams::defaults::max_tree_prediction;
         };
 
         // The maximum number of boosting stages, i.e. the upper bound on the
@@ -141,6 +146,14 @@ public:
         //
         // Range: [0, UINT32_MAX]. Default: 3. Every value is valid.
         std::uint32_t max_retries = defaults::max_retries;
+
+        // Maximum number of accepted goal tuples one tree contributes while
+        // evaluating its reached leaf's Cartesian product. This is forwarded
+        // to the leaf thinker; it does not cap ensemble output or training
+        // test generation. Zero disables each tree's tuple output.
+        // Range: [0, UINT32_MAX]. Default: 50.
+        std::uint32_t max_tree_prediction =
+            static_cast<std::uint32_t>(defaults::max_tree_prediction);
 
         // The limit on how similar two trees of the ensemble may be. A new
         // tree is rejected if its similarity to ANY tree already in the
@@ -211,6 +224,7 @@ public:
         //   * max_derived_concepts_for_matching is greater than the goal
         //     arity (goal_concepts.size())
         //   * max_population    > 0
+        //   * max_tree_prediction is an unsigned 32-bit value (zero is valid)
         //   * min_correct       > 0
         //   * min_samples_leaf  > 0
         //   * min_samples_split >= 2
@@ -248,6 +262,7 @@ public:
         //     "test_budgets": [{"complexity": ..., "attempts": ...}, ...],
         //     "bound_table_max_exponent": ..., "time_limit_ms": ...,
         //     "max_derived_concepts_for_matching": ...,
+        //     "max_tree_prediction": ...,
         //     "goal_concepts": [..., ...]
         //   }
         //
@@ -311,7 +326,7 @@ public:
         //
         // Rules:
         //   * The root must be an object.
-        //   * All fourteen fields are required. Any other field is an error.
+        //   * All fifteen fields are required. Any other field is an error.
         //   * Duplicate fields are NOT checked here. A json object cannot
         //     hold them, so a caller that parses text must check for them.
         //   * "test_budgets" as an array must be non-empty; each element is
@@ -327,6 +342,9 @@ public:
         //     assignment found so far, or no solution if it has none.
         //   * "max_derived_concepts_for_matching" is a positive integer
         //     strictly greater than the number of goal concepts.
+        //   * "max_tree_prediction" is an integer in [0, UINT32_MAX]. It
+        //     limits accepted goal tuples emitted by one tree's leaf thinker;
+        //     zero means that no tree emits a tuple.
         //   * "goal_concepts" must be a non-empty array of integers in
         //     [0, UINT32_MAX], checked like the integer fields below. The
         //     string "default" is NOT accepted, neither for the whole field

@@ -160,6 +160,7 @@ RUNTIME CONFIGURATION: OFFLINE TEMPLATE
       "max_similarity": "default",    "test_budgets": "default",
       "bound_table_max_exponent": "default", "time_limit_ms": "default",
       "max_derived_concepts_for_matching": "default",
+      "max_tree_prediction": "default",
       "goal_concepts": [0, 1]
     },
     "log": null,
@@ -202,7 +203,7 @@ RUNTIME CONFIGURATION: ONLINE TEMPLATE
              trainset_pending_bytes is at most 2147483647.
 
 HYPERPARAMETERS
-  All fourteen are required; each is a value or "default", except
+  All fifteen are required; each is a value or "default", except
   goal_concepts, which has no "default".
     learning_rate                                       number > 0
     min_accuracy, min_precision, max_similarity         number in (0, 1]
@@ -217,6 +218,10 @@ HYPERPARAMETERS
       matching returns its best complete assignment at deadline, if available
     max_derived_concepts_for_matching                   integer > goal arity
       maximum matching rows (default 50)
+    max_tree_prediction                                 integer >= 0, default 50
+      maximum accepted goal tuples emitted by one tree's leaf expansion;
+      zero disables per-tree tuple output. Rejected filter candidates do not
+      consume this limit.
     goal_concepts  non-empty array of integers >= 0, one concept per goal
                    argument
 

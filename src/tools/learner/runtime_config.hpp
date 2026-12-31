@@ -25,7 +25,7 @@
 //  ---------------
 //  The tuning knobs of the learning algorithm. They are parsed and validated
 //  entirely by equinox::learner::boost::hyperparams::load(); this file never
-//  looks inside them and never repeats a default value. All FOURTEEN fields are
+//  looks inside them and never repeats a default value. All FIFTEEN fields are
 //  required, unknown fields are refused, and each value is a literal or the
 //  string "default", except "goal_concepts", which has no "default":
 //
@@ -44,6 +44,7 @@
 //          "bound_table_max_exponent": integer | "default",
 //          "time_limit_ms":    integer | "default",
 //          "max_derived_concepts_for_matching": integer | "default",
+//          "max_tree_prediction": integer | "default",
 //          "goal_concepts":     [n, ...]   (non-empty, one per goal argument)
 //      }
 //

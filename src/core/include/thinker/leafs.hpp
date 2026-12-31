@@ -74,6 +74,19 @@ public:
     // from it. Its defaults and member initializers make ordinary default
     // construction ready to use.
     struct hyperparams {
+        // Leaf-level defaults are shared by the standalone tree thinker and
+        // the boost thinker that inherits this type. Keep the tuple cap here
+        // because Cartesian-product expansion is where the cap is enforced.
+        struct defaults {
+            static constexpr std::uint32_t max_tree_prediction = 50;
+        };
+
+        // Maximum number of accepted tuples this one tree may generate from
+        // its reached leaf's Cartesian product. The limit is per tree; the
+        // boost thinker has a separate limit for JSON export of the merged
+        // ensemble result. Zero intentionally means that no tuple is emitted.
+        std::uint32_t max_tree_prediction = defaults::max_tree_prediction;
+
         // Which generated tuples are kept. The default is one empty
         // permitting pattern, represented by {{}}; it accepts every tuple.
         thinker::filters filters{{}};
@@ -110,9 +123,11 @@ public:
     // concept selected by this leaf's binding[j]. The Cartesian product of
     // these per-position vectors produces candidate tuples. Enumerate in
     // deterministic lexicographic order. Each complete tuple is checked
-    // against settings_.filters before it is appended to the flat vector;
-    // continue until every candidate tuple has been considered; there is no
-    // per-tree prediction-count limit.
+    // against settings_.filters before it is appended to the flat vector.
+    // Stop after settings_.max_tree_prediction accepted tuples have been
+    // appended. Rejected candidates do not use the allowance, and the first
+    // accepted tuples follow the deterministic lexicographic product order.
+    // A zero limit returns no tuples without enumerating the product.
     //
     // Base concepts are read from input_state; derived concepts are read from
     // node_result. If node_result is malformed, names an invalid leaf, or any

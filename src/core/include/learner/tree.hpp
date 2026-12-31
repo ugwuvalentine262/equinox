@@ -53,8 +53,9 @@ public:
     // It INHERITS every member of nodes::hyperparams (see nodes.hpp):
     // min_samples_split, min_samples_leaf, test_budgets, their defaults,
     // and the types test_budget, test_budget_list and defaults. It also
-    // inherits goal_concepts from leafs::hyperparams (see leafs.hpp). It
-    // adds no members of its own.
+    // inherits goal_concepts and max_tree_prediction from leafs::hyperparams
+    // (see leafs.hpp). Its defaults type combines the node and leaf defaults
+    // so derived boost settings have one unambiguous defaults base.
     //
     // PRECONDITION: the CALLER of the learner must ensure that every setting
     // is valid. Nothing is validated anywhere: tree.cpp must not check,
@@ -62,6 +63,15 @@ public:
     //
     // The learner keeps a reference to them in hyperparams_.
     struct hyperparams : nodes::hyperparams, leafs::hyperparams {
+        // Combine both direct bases' defaults explicitly. Both bases own a
+        // nested type named `defaults`; spelling out this combined type keeps
+        // hyperparams::defaults unambiguous for learner::boost while
+        // preserving every node and leaf default as a single source.
+        struct defaults : nodes::hyperparams::defaults {
+            static constexpr std::size_t max_tree_prediction =
+                leafs::hyperparams::defaults::max_tree_prediction;
+        };
+
     protected:
         // Protected: only a derived struct can default-construct this one.
         // Callers make a boost::hyperparams, which derives from this.

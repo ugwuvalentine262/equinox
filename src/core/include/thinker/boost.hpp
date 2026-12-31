@@ -148,16 +148,26 @@ public:
     // object to every tree thinker (no copy is made). Inherited members:
     //   filters             : which predicted tuples are accepted.
     //                         Default {{}}, which accepts everything.
+    //   max_tree_prediction : maximum accepted tuples each tree's leaf may
+    //                         emit from its Cartesian product (default 50).
+    //                         Zero means each tree emits no tuples.
     //   goal_id             : the goal to predict. A model does not record
     //                         it, so it decides which trees count.
     // Added here:
     //   max_total_prediction: the max_export_prediction of the result, i.e.
     //                         the most predictions to_json() writes.
     struct hyperparams : equinox::thinker::tree::hyperparams {
-        // The inherited goal_id default plus the default of the setting
-        // added here. The inherited number is written only in
-        // thinker::tree::hyperparams::defaults and must not be repeated.
+        // Re-export the inherited defaults needed by a boost thinker.
+        // goal_id is declared by thinker::tree::hyperparams; the per-tree
+        // tuple cap is declared by thinker::leafs::hyperparams. Keeping the
+        // aliases here makes both defaults available through this complete
+        // hyperparameter type without introducing another numeric source.
         struct defaults : equinox::thinker::tree::hyperparams::defaults {
+            // Re-export the leaf-level tuple limit so the complete boost
+            // hyperparameter type has one discoverable defaults namespace.
+            static constexpr std::uint32_t max_tree_prediction =
+                equinox::thinker::leafs::hyperparams::defaults::max_tree_prediction;
+
             // The most predictions of the whole boost result that are
             // written to JSON.
             static constexpr std::size_t max_total_prediction = 50;
@@ -190,13 +200,14 @@ public:
         //             {"bindings": [{"index": 0, "constant": 5}],
         //              "reject": false}
         //         ],
+        //         "max_tree_prediction": 50,
         //         "max_total_prediction": 50,
         //         "goal_id": 7
         //     }
         //
         // VALIDATION. Implement each check by throwing validation_error:
         //   * The document is an object. Its only keys are "filters",
-        //     "max_total_prediction" and "goal_id".
+        //     "max_tree_prediction", "max_total_prediction" and "goal_id".
         //     Each is OPTIONAL: a missing one gets its default value, NOT
         //     the current value.
         //   * "filters" is an array of AT LEAST ONE pattern. A missing
@@ -210,6 +221,9 @@ public:
         //     silently drop the second binding).
         //   * "max_total_prediction" and "goal_id" are integers from 0 to
         //     2^32 - 1.
+        //   * "max_tree_prediction" is an integer from 0 to 2^32 - 1. It
+        //     limits accepted tuples from each tree's reached leaf; zero
+        //     means no tree contributes a tuple. A missing key uses 50.
         // Negative numbers, fractions, booleans and strings are not
         // integers here. Contradictions between patterns are NOT checked
         // (see filters). Repeated object keys cannot be seen in an already

@@ -377,7 +377,8 @@ tree::tree(const equinox::tree& model, const hyperparams& settings)
 
 tree::output tree::think(const input& state) const {
     // A result is one source. SIZE_MAX lets a direct tree result export every
-    // prediction it produces; there is no per-tree prediction cap.
+    // prediction it produces, up to the per-tree max_tree_prediction setting
+    // enforced by thinker::leafs during Cartesian-product expansion.
     output predictions(hyperparams_.goal_id,
                        std::numeric_limits<std::size_t>::max());
 

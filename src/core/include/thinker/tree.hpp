@@ -57,7 +57,8 @@ public:
     // The hyperparameters of a tree thinker: the settings that control what
     // think() predicts.
     //
-    // It inherits the leaf filters. This struct adds goal_id and its default.
+    // It inherits the leaf filters and max_tree_prediction cap. This struct
+    // adds goal_id and its default.
     // It can be default-constructed directly or used as the base of
     // thinker::boost::hyperparams.
     //

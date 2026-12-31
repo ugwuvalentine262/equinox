@@ -84,7 +84,7 @@ equinox-learner -c learner-offline.json
 
 Offline runtime configuration requires `mode: "offline"` and a `model` path.
 Provide `trainset`, a nonempty `testset` array, or both. Training requires a
-`hyperparameters` object containing all fourteen fields. See
+`hyperparameters` object containing all fifteen fields. See
 [`samples/learner-offline.json`](samples/learner-offline.json) and
 [`samples/learner-online.json`](samples/learner-online.json) for complete
 configuration examples.
@@ -109,6 +109,13 @@ one-based depth. Freshly derived indexes come next, followed by the remaining
 indexes ranked by points. Competing tests start with the same inherited
 points, and each child branch carries its own selected-match points into
 deeper nodes.
+
+`max_tree_prediction` limits how many accepted goal tuples a single tree emits
+from its reached leaf's Cartesian product (default 50). Filtering happens
+before the count, so rejected candidates do not consume the limit. A value of
+0 makes every tree emit no tuples. The learner uses the same limit when it
+evaluates trees during boosting; this setting does not limit the ensemble's
+merged prediction count or training-test generation.
 
 Offline mode writes its JSON report only when `report` names a file; when the
 field is omitted or `null`, it writes no report to stdout or a file. The report
@@ -137,8 +144,9 @@ prediction JSON. A state request has `hyperparameters` and `state` members.
 See [`samples/thinker.json`](samples/thinker.json) for a complete example.
 
 Thinker hyperparameter fields are optional. `goal_id` selects matching trees;
-`max_total_prediction` limits exported predictions. Trees return every
-accepted tuple from their reached leaf. Filters are partial tuple
+`max_tree_prediction` limits accepted tuples emitted by each tree's reached
+leaf (default 50), and `max_total_prediction` limits exported predictions
+from the merged ensemble. Filters are partial tuple
 patterns: at least one permitting pattern must match, and any matching reject
 pattern excludes the tuple. An empty permitting pattern matches every tuple.
 

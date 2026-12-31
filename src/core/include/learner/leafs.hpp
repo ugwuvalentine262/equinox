@@ -48,6 +48,25 @@ public:
     // PRECONDITION: the CALLER ensures that every setting is valid. Nothing
     // is validated, corrected or logged.
     struct hyperparams {
+        // Defaults for settings owned by the leaf learner. A leaf prediction
+        // is the set of goal tuples expanded from one reached tree leaf, so
+        // this default is a per-tree tuple limit. The boosting hyperparams
+        // inherit this nested type and expose the same value as
+        // boost::hyperparams::defaults::max_tree_prediction.
+        struct defaults {
+            // Maximum number of accepted goal tuples one tree may return.
+            // Zero is meaningful: it disables tuple output for each tree.
+            static constexpr std::size_t max_tree_prediction = 50;
+        };
+
+        // Maximum accepted goal tuples emitted by one tree's leaf expansion.
+        // This is applied while walking the Cartesian product, after filters
+        // are checked, so rejected candidates do not consume the allowance.
+        // It does not limit the number of trees or the ensemble-wide result.
+        // Range: [0, UINT32_MAX]. Default: 50.
+        std::uint32_t max_tree_prediction =
+            static_cast<std::uint32_t>(defaults::max_tree_prediction);
+
         // The concept predicate of each goal tuple index: entry j is the
         // concept for argument j of the goal. Its size is the arity.
         //

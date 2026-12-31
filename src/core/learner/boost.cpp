@@ -411,6 +411,7 @@ nlohmann::json boost::hyperparams::json() {
             {"time_limit_ms", time_limit_ms},
             {"max_derived_concepts_for_matching",
              max_derived_concepts_for_matching},
+            {"max_tree_prediction", max_tree_prediction},
             // A vector of integers converts straight to a JSON array. An
             // empty one is written as [].
             {"goal_concepts", goal_concepts}};
@@ -432,6 +433,7 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
             "min_correct",      "max_retries",      "max_similarity",
             "test_budgets",     "bound_table_max_exponent", "time_limit_ms",
             "max_derived_concepts_for_matching",
+            "max_tree_prediction",
             "goal_concepts"};
 
         // Reject unknown names, which also catches spelling mistakes.
@@ -494,6 +496,12 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
         integer("time_limit_ms", parsed.time_limit_ms, 1);
         integer("max_derived_concepts_for_matching",
                 parsed.max_derived_concepts_for_matching, 1);
+
+        // This cap belongs to each tree's leaf expansion. It deliberately
+        // accepts zero, which makes a tree return no goal tuples, while the
+        // shared integer reader still rejects negatives, floats, booleans,
+        // and values wider than the model's 32-bit identifier range.
+        integer("max_tree_prediction", parsed.max_tree_prediction, 0);
 
         // The list is handled on its own, because it has a nested format.
         const auto& budgets = required(document, "test_budgets");
@@ -586,6 +594,11 @@ equinox::boost boost::learn(report& _report) {
     // dataset being evaluated.
     equinox::thinker::tree::hyperparams prediction_settings;
     prediction_settings.goal_id = dataset_.goal_id();
+    // Training-time ensemble evaluation must use the same per-tree tuple
+    // bound requested for this run. The tree hyperparameter is the source;
+    // the leaf thinker is the only component that applies it.
+    prediction_settings.max_tree_prediction =
+        hyperparams_.max_tree_prediction;
 
     // Similarity needs the indexes each standalone tree gets right. The tree
     // learner collects these directly from valid leaves; keep the accepted

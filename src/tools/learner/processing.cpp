@@ -216,6 +216,8 @@ std::string format_report(const learner_type::report* training,
             << ",\n"
             << "            \"max_derived_concepts_for_matching\": "
             << number(p.max_derived_concepts_for_matching) << ",\n"
+            << "            \"max_tree_prediction\": "
+            << number(p.max_tree_prediction) << ",\n"
             << "            \"goal_concepts\": [";
         separator = "";
         for (const auto concept_id : p.goal_concepts) {

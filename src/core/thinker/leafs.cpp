@@ -300,6 +300,15 @@ leafs::result leafs::think(const equinox::state& input_state,
     // included in the returned vector.
     std::vector<std::size_t> positions(arity, 0);
     std::vector<std::uint32_t> tuple(arity);
+    // This limit counts complete tuples that pass the configured filters.
+    // Keep it as a tuple count rather than a flat constant count: answer.goals
+    // stores `arity` constants for each prediction, while the setting names
+    // and limits predictions (tuples). A zero limit skips the product wholly.
+    const std::size_t max_predictions = settings_.max_tree_prediction;
+    if (max_predictions == 0) {
+        return answer;
+    }
+
     for (;;) {
         // Materialize the candidate selected by the current product
         // coordinates. Reuse `tuple` on every pass to avoid allocating a
@@ -313,6 +322,14 @@ leafs::result leafs::think(const equinox::state& input_state,
             // together, maintaining the invariant that goals ends exactly
             // at a tuple boundary.
             answer.goals.insert(answer.goals.end(), tuple.begin(), tuple.end());
+
+            // The leaf has produced its full allowance. Return immediately
+            // instead of traversing the rest of a potentially enormous
+            // Cartesian product. Since enumeration is lexicographic, the
+            // retained set is a deterministic prefix of accepted tuples.
+            if (answer.goals.size() / arity >= max_predictions) {
+                break;
+            }
 
         }
 

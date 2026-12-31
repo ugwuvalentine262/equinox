@@ -230,7 +230,8 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
         // Done after the filters, so that bad filters are reset even when the
         // document also has a misspelt key.
         check_object(document,
-                     {"filters", "max_total_prediction", "goal_id"},
+                     {"filters", "max_tree_prediction",
+                      "max_total_prediction", "goal_id"},
                      "the document");
 
         // ---- The numbers ----
@@ -242,6 +243,16 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
             new_max_total = read_uint32(document.at("max_total_prediction"),
                                         "max_total_prediction");
         }
+        // This per-tree cap is distinct from max_total_prediction: the leaf
+        // thinker applies it while expanding each tree's Cartesian product,
+        // whereas max_total_prediction only limits exported ensemble JSON.
+        // Like the other optional fields, omission resolves to the declared
+        // default rather than preserving an earlier load's value.
+        const std::uint32_t new_max_tree_prediction =
+            document.contains("max_tree_prediction")
+                ? read_uint32(document.at("max_tree_prediction"),
+                              "max_tree_prediction")
+                : defaults::max_tree_prediction;
         std::uint32_t new_goal_id = defaults::goal_id;
         if (document.contains("goal_id")) {
             new_goal_id = read_uint32(document.at("goal_id"), "goal_id");
@@ -251,6 +262,7 @@ bool boost::hyperparams::load(const nlohmann::json& document) {
         // Nothing below can throw a validation_error, so the object is never left
         // partly loaded. The set is moved, not copied.
         filters = std::move(new_filters);
+        max_tree_prediction = new_max_tree_prediction;
         max_total_prediction = new_max_total;
         goal_id = new_goal_id;
         return true;
