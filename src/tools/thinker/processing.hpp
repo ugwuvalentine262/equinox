@@ -24,6 +24,7 @@
 //            "filters": [
 //              {"bindings": [{"index": 0, "constant": 5}], "reject": false}
 //            ],
+//            "max_tree_prediction": 50,
 //            "max_total_prediction": 10,
 //            "goal_id": 7
 //          },
@@ -37,6 +38,9 @@
 //                 <thinker/boost.hpp> for every rule. Each of its keys is
 //                 optional (a missing one gets its default, so {} is legal
 //                 and predicts goal 0), and unknown keys are refused.
+//                 "max_tree_prediction" limits accepted tuples per tree
+//                 (default 50); "max_total_prediction" limits exported
+//                 ensemble predictions (default 50).
 //      "state"    the facts to predict from, in the format described in
 //                 <state.hpp>.
 //

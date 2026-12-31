@@ -222,6 +222,7 @@ MESSAGES (payload = the reassembled bytes)
                                 "filters": [{"bindings":
                                     [{"index": 0, "constant": 5}],
                                     "reject": false}],
+                                "max_tree_prediction": 50,
                                 "max_total_prediction": 10,
                                 "goal_id": 7},
                               "state": {"concepts": [[10, 1]], "roles": []}}
@@ -231,6 +232,8 @@ MESSAGES (payload = the reassembled bytes)
                                 a whole number from 0 to 4294967295.
         filters                 at least one pattern; default: one empty
                                 pattern, which accepts everything.
+        max_tree_prediction    accepted tuples per tree; default 50.
+                                Zero means no tree emits a tuple.
         max_total_prediction    most predictions listed; default 50.
         goal_id                 selects the trees used; default 0.
                              A repeated key in any object rejects the state message.
