@@ -255,10 +255,13 @@ bool boost::read(std::istream& in) {
         for (std::uint64_t i = 0; i < count; ++i) {
             // A fresh, empty tree to read into.
             tree member;
+            bool tree_magic_read = false;
 
             // tree::read() consumes exactly one tree record and does its own
-            // checks (magic, version, digest and validity).
-            if (!member.read(in)) {
+            // checks (magic, version, digest and validity). The magic flag is
+            // required by tree::read() so callers can distinguish a missing
+            // tree record from a truncated/corrupt one.
+            if (!member.read(in, tree_magic_read)) {
                 // `loaded` is discarded, so ensemble_ keeps its old trees.
                 std::clog << "boost::read: could not read tree " << i << '\n';
                 return false;
