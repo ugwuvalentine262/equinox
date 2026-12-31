@@ -205,10 +205,13 @@ public:
     //      collisions are treated as duplicates.
     //   3. Evaluate a candidate by applying it to each sample context in the
     //      node. A passing test routes left; an empty result routes right.
-    //      Rank derived-concept indexes using the cumulative points from
-    //      earlier completed matchings: the top goal-arity established
-    //      indexes by points, then entries appended by this candidate split,
-    //      then the remaining established indexes by points. Keep at most
+    //      Rank derived-concept indexes using points accumulated along this
+    //      node's ancestor path, with each selected row weighted by its
+    //      one-based depth: the top goal-arity established indexes by
+    //      points, then entries appended by this candidate split, then the
+    //      remaining established indexes by points. Competing candidate tests
+    //      start from the same inherited points, and left/right branches use
+    //      separate point histories. Keep at most
     //      max_derived_concepts_for_matching indexes. Build each branch matrix
     //      from those original indexes and map selected matrix rows back to
     //      their original derived_concepts positions after solving.

@@ -103,8 +103,12 @@ far, or no match if it has not found one yet.
 
 `max_derived_concepts_for_matching` limits how many derived-concept indexes
 each matching call processes (default 10000) and must be greater than the goal
-arity. Matching ranks the top goal-arity established indexes by points, puts
-freshly derived indexes next, then ranks the remaining indexes by points.
+arity. Matching ranks the top goal-arity established indexes by points
+accumulated along the current path, with selected matches weighted by their
+one-based depth. Freshly derived indexes come next, followed by the remaining
+indexes ranked by points. Competing tests start with the same inherited
+points, and each child branch carries its own selected-match points into
+deeper nodes.
 
 The offline report includes training results (or `null` for a test-only run)
 and one testing result per usable testset. Accuracy and precision are weighted
