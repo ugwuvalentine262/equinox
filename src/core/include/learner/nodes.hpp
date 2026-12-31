@@ -52,7 +52,7 @@ public:
             static constexpr std::uint32_t min_samples_split = 2;
             static constexpr std::uint32_t min_samples_leaf = 1;
             static constexpr std::uint32_t max_derived_concepts_for_matching =
-                10000;
+                50;
         };
 
         // How many tests with one maximum complexity to try when looking for
@@ -103,7 +103,7 @@ public:
         // Maximum number of derived-concept indexes considered as rows by
         // each goal-matching solve. It must be strictly greater than the goal
         // arity so every goal position has a candidate plus room for recently
-        // derived concepts. Default: 10000.
+        // derived concepts. Default: 50.
         std::uint32_t max_derived_concepts_for_matching =
             defaults::max_derived_concepts_for_matching;
 

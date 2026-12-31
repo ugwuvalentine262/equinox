@@ -214,7 +214,7 @@ HYPERPARAMETERS
     time_limit_ms                                       integer > 0, default 500
       matching returns its best complete assignment at deadline, if available
     max_derived_concepts_for_matching                   integer > goal arity
-      maximum matching rows (default 10000)
+      maximum matching rows (default 50)
     goal_concepts  non-empty array of integers >= 0, one concept per goal
                    argument
 
