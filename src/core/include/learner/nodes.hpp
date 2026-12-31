@@ -51,8 +51,7 @@ public:
             static constexpr std::uint32_t test_attempts = 3;
             static constexpr std::uint32_t min_samples_split = 2;
             static constexpr std::uint32_t min_samples_leaf = 1;
-            static constexpr std::uint32_t max_derived_concepts_for_matching =
-                50;
+            static constexpr std::uint32_t max_derived_concepts_for_matching = 50;
         };
 
         // How many tests with one maximum complexity to try when looking for
