@@ -5,9 +5,14 @@
 #  The default target intentionally performs both CMake steps in one command:
 #
 #      make
+#      make clean
 #
 #  1. Configure the project and generate the build files.
 #  2. Build both equinox-learner and equinox-thinker.
+#
+#  `make clean` removes the configured build directory, including generated
+#  files and binaries. Override `BUILD_DIR` on either command to use a
+#  different build location.
 #
 #  The second step runs only when the first one succeeds because the commands
 #  are joined with `&&`. This means a missing dependency produces the CMake
@@ -58,10 +63,8 @@ CMAKE_PREFIX_PATH ?=
 build:
 	$(CMAKE) -S . -B "$(BUILD_DIR)" $(GENERATOR_ARGUMENT) -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) -DCMAKE_PREFIX_PATH="$(CMAKE_PREFIX_PATH)" -DNATS_ROOT="$(NATS_ROOT)" -DOPENSSL_ROOT_DIR="$(OPENSSL_ROOT_DIR)" -DOPENSSL_USE_STATIC_LIBS=TRUE && $(CMAKE) --build "$(BUILD_DIR)" --parallel
 
-# Delete the whole build directory (generated files and binaries) so the next
-# `make` starts from a clean configure. `cmake -E rm -rf` is used instead of
-# the shell's `rm -rf` because it behaves the same on Linux, macOS and Windows,
-# and it does not fail when the directory does not exist. The line must begin
-# with a tab.
+# Remove the configured build directory, including generated files and
+# binaries. `cmake -E rm -rf` works across Linux, macOS, and Windows and does
+# not fail when the directory does not exist. The recipe must begin with a tab.
 clean:
 	$(CMAKE) -E rm -rf "$(BUILD_DIR)"
