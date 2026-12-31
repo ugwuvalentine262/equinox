@@ -146,7 +146,7 @@ struct runtime_config {
     std::string model_file;                         // where the model is saved or loaded
     std::optional<std::string> trainset_file;       // empty = no training
     std::vector<std::string> testset_files;         // empty = no testing
-    std::optional<std::string> report_file;         // empty = report goes to std::cout
+    std::optional<std::string> report_file;         // empty = do not write a report
 
     // Online-only settings.
     std::string nats_url;           // "nats://address:port"

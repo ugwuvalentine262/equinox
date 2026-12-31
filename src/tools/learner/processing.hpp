@@ -18,12 +18,14 @@
 //                        order listed.
 //
 //  A testset that cannot be read or is invalid is logged and left out of the
-//  report; the remaining ones are still evaluated, the report is still written
-//  (so a finished training run is not lost), and the exit status is 1.
+//  report; the remaining ones are still evaluated, a configured report file
+//  is still written (so a finished training run is not lost), and the exit
+//  status is 1.
 //
-//  The report goes to std::cout, or to the
-//  "report" file. "training" is null for a test-only run; "testing" is [] when
-//  there are no testsets.
+//  The report is written only to the explicitly configured "report" file.
+//  When that setting is absent or null, no report output is produced.
+//  "training" is null for a test-only run; "testing" is [] when there are no
+//  testsets.
 //
 //  METRICS (training and testing use the same definitions)
 //    accuracy  = certainty of correct samples / certainty of ALL samples

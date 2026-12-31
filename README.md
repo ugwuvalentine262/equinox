@@ -110,8 +110,10 @@ indexes ranked by points. Competing tests start with the same inherited
 points, and each child branch carries its own selected-match points into
 deeper nodes.
 
-The offline report includes training results (or `null` for a test-only run)
-and one testing result per usable testset. Accuracy and precision are weighted
+Offline mode writes its JSON report only when `report` names a file; when the
+field is omitted or `null`, it writes no report to stdout or a file. The report
+includes training results (or `null` for a test-only run) and one testing
+result per usable testset. Accuracy and precision are weighted
 by sample certainty; correct-sample counts are unweighted. An invalid testset
 is omitted and reported as an error. Training reports include `total_test_count`,
 `total_duplicate_test_count`, and `total_failed_test_count`, summed across

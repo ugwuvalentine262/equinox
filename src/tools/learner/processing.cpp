@@ -165,17 +165,12 @@ void write_list(std::ostringstream& out, const Items& items, std::size_t indent,
     out << '\n' << std::string(indent, ' ') << ']';
 }
 
-// Delivers the report: to std::cout, or to a file when a path was given.
+// Writes the report to its explicitly configured file.
 // Returns false if it could not be written.
-bool emit_report(const std::string& report, const std::optional<std::string>& path) {
-    if (!path.has_value()) {
-        std::cout << report << std::flush;  // no newline after the final brace
-        return static_cast<bool>(std::cout);
-    }
-
-    std::ofstream file(*path, std::ios::binary | std::ios::trunc);
+bool emit_report(const std::string& report, const std::string& path) {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file) {
-        std::cerr << "cannot open report file: " << *path << '\n';
+        std::cerr << "cannot open report file: " << path << '\n';
         return false;
     }
     file << report << std::flush;  // flush now so a write error is noticed
@@ -441,10 +436,15 @@ int run_offline(const runtime_config& settings) {
                   << ", correct=" << result.correct << '/' << testset.size() << '\n';
     }
 
-    // ---- Step 3: report ----------------------------------------------------
-    const std::string report = format_report(trained ? &training : nullptr, testing);
-    if (!emit_report(report, settings.report_file)) {
-        return 1;
+    // ---- Step 3: optional report ------------------------------------------
+    // No report path means no report document is built or written. In
+    // particular, an omitted or null config value does not fall back to stdout.
+    if (settings.report_file) {
+        const std::string report =
+            format_report(trained ? &training : nullptr, testing);
+        if (!emit_report(report, *settings.report_file)) {
+            return 1;
+        }
     }
     return status;
 }

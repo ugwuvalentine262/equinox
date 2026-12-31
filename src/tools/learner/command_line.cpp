@@ -129,10 +129,12 @@ MODES
              - trainset given: trains a model and WRITES it to "model".
              - no trainset:    LOADS the model from "model".
              - testset files are then opened and evaluated one by one.
-           It finishes with ONE JSON report: "training" (null for a test-only
-           run) and "testing" (one entry per testset). Accuracy and precision
-           are weighted by sample certainty. A bad testset is left out of the
-           report, the others still run, and the exit status is 1.
+           When "report" names a file, it writes one JSON report with
+           "training" (null for a test-only run) and "testing" (one entry per
+           testset). If "report" is omitted or null, no report is written.
+           Accuracy and precision are weighted by sample certainty. A bad
+           testset is left out of the report, the others still run, and the
+           exit status is 1.
 
   online   A service that listens on NATS.
              - subscriptions.trainset  subject we LISTEN on. Each chunked
@@ -169,7 +171,7 @@ RUNTIME CONFIGURATION: OFFLINE TEMPLATE
   "testset"          optional, ARRAY of test dataset paths.
                      A trainset or a non-empty testset array is required.
   "hyperparameters"  required when "trainset" is given.
-  "log", "report"    optional file names (report defaults to std::cout).
+  "log", "report"    optional file names; report is disabled if omitted/null.
 
 RUNTIME CONFIGURATION: ONLINE TEMPLATE
   {
@@ -228,7 +230,7 @@ LOGGING
   the console, because the file name is only known after reading it.
 
 EXIT STATUSES
-  0   offline: the run finished and the report was delivered.
+  0   offline: the run finished and any configured report was written.
       online:  a message arrived on the shutdown subject.
       Also: -h, -v or -a was given and its text was printed.
   1   anything else: bad runtime JSON, unreadable or invalid files, a failed
