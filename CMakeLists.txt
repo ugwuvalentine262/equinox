@@ -58,9 +58,11 @@ cmake_minimum_required(VERSION 3.20)
 #
 #  When encryption is enabled, OpenSSL static libraries are preferred, both
 #  tools link OpenSSL, and their NATS connections require TLS. The installed
-#  nats.c library must also have TLS support. With encryption disabled, a TLS
-#  capable nats.c package may still require OpenSSL to resolve its exported
-#  target; Equinox simply does not request TLS for its connections.
+#  nats.c library must also have TLS support. Equinox checks the imported
+#  target's exported OpenSSL dependencies and stops configuration with a
+#  specific error when they are absent. With encryption disabled, a TLS-capable
+#  nats.c package may still require OpenSSL to resolve its exported target;
+#  Equinox simply does not request TLS for its connections.
 #
 # ============================================================================
 
@@ -160,6 +162,34 @@ if(NOT TARGET cnats::nats_static)
         "The installed nats.c CMake package was found, but it does not export "
         "cnats::nats_static. Rebuild/install nats.c with its static library "
         "and CMake export targets enabled.")
+endif()
+
+# nats.c's installed CMake target records OpenSSL::SSL and OpenSSL::Crypto
+# in its interface when that library was built with TLS support. Inspect that
+# exported contract instead of merely checking whether OpenSSL is installed:
+# finding OpenSSL alone cannot make a TLS-disabled nats.c library secure.
+get_target_property(EQUINOX_CNATS_INTERFACE_LIBRARIES
+    cnats::nats_static INTERFACE_LINK_LIBRARIES)
+set(EQUINOX_CNATS_HAS_TLS FALSE)
+if(EQUINOX_CNATS_INTERFACE_LIBRARIES)
+    if("OpenSSL::SSL" IN_LIST EQUINOX_CNATS_INTERFACE_LIBRARIES
+       AND "OpenSSL::Crypto" IN_LIST EQUINOX_CNATS_INTERFACE_LIBRARIES)
+        set(EQUINOX_CNATS_HAS_TLS TRUE)
+    endif()
+endif()
+
+if(EQUINOX_ENABLE_ENCRYPTION AND NOT EQUINOX_CNATS_HAS_TLS)
+    message(FATAL_ERROR
+        "EQUINOX_ENABLE_ENCRYPTION is ON, but cnats::nats_static does not "
+        "declare OpenSSL::SSL and OpenSSL::Crypto as link dependencies. "
+        "The selected nats.c package appears to have been built without TLS; "
+        "rebuild and reinstall nats.c with TLS support, then configure again.")
+endif()
+
+if(EQUINOX_CNATS_HAS_TLS)
+    message(STATUS "Equinox: NATS package reports TLS support")
+else()
+    message(STATUS "Equinox: NATS package reports no TLS support")
 endif()
 
 message(STATUS "Equinox: NATS target = cnats::nats_static")

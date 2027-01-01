@@ -55,6 +55,11 @@ package can still require OpenSSL when the option is OFF, because its exported
 CMake target may list OpenSSL as a dependency. With the default OFF setting,
 Equinox clients use plain NATS connections.
 
+When the option is ON, CMake checks whether `cnats::nats_static` exports both
+`OpenSSL::SSL` and `OpenSSL::Crypto` dependencies. If it does not, configuration
+stops with an error explaining that the selected nats.c package needs to be
+rebuilt with TLS support.
+
 The NATS server must also be configured to accept TLS before clients built
 with encryption enabled can connect. For example, put the certificate and key
 paths in the server configuration and start it with that configuration:
