@@ -61,24 +61,9 @@ stops with an error explaining that the selected nats.c package needs to be
 rebuilt with TLS support.
 
 The NATS server must also be configured to accept TLS before clients built
-with encryption enabled can connect. For example, put the certificate and key
-paths in the server configuration and start it with that configuration:
-
-```conf
-port: 4222
-tls {
-  cert_file: "server-cert.pem"
-  key_file: "server-key.pem"
-}
-```
-
-```sh
-nats-server -c server.conf
-```
-
-Use certificates appropriate for the deployment. The Equinox runtime JSON
-still supplies the server address and port; TLS is selected by the build
-option, not by changing the URL scheme.
+with encryption enabled can connect. Server configuration and certificates
+are managed outside Equinox. The runtime JSON supplies the server address and
+port; TLS is selected by the build option, not by changing the URL scheme.
 
 The root build is intended to place binaries in `build/bin/`:
 
