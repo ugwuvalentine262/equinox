@@ -140,6 +140,8 @@ RUNTIME CONFIGURATION TEMPLATE
 REQUIRED VALUES (twelve)
   nats.address          text, not empty. With nats.port it forms the NATS URL
                         nats://address:port
+                        The build-time EQUINOX_ENABLE_ENCRYPTION=ON setting
+                        requires TLS for this connection; OFF uses plain NATS.
   nats.port             whole number from 1 to 65535.
   subjects.subscriptions.state
                         subject on which JSON state messages arrive.

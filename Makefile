@@ -4,9 +4,11 @@
 #
 #  `make` configures and builds both executables. `make install` builds them
 #  first and installs them through CMake's install rules. Builds use two jobs
-#  by default; BUILD_JOBS can override that number.
+#  by default; BUILD_JOBS can override that number. NATS TLS encryption is
+#  disabled by default; set ENABLE_ENCRYPTION=ON to require TLS and OpenSSL.
 #
 #      make BUILD_JOBS=4
+#      make ENABLE_ENCRYPTION=ON NATS_ROOT=D:/deps/nats OPENSSL_ROOT_DIR=D:/deps/openssl
 #      make install INSTALL_PREFIX=/opt/equinox
 #      make clean
 #
@@ -21,6 +23,7 @@
 #
 #  Dependency paths are intentionally empty by default so the build works with
 #  normal system/package-manager installations on Linux, macOS, and Windows.
+#  OPENSSL_ROOT_DIR is only needed when ENABLE_ENCRYPTION is ON.
 #  Every path can be overridden on the make command line, for example:
 #
 #      make NATS_ROOT=D:/deps/nats OPENSSL_ROOT_DIR=D:/deps/openssl
@@ -57,6 +60,10 @@ BUILD_JOBS ?= 2
 # CMAKE_BUILD_TYPE=Debug while investigating a problem.
 CMAKE_BUILD_TYPE ?= Release
 
+# Whether both online NATS clients must use TLS. The value is passed directly
+# to the CMake option EQUINOX_ENABLE_ENCRYPTION, whose default is OFF as well.
+ENABLE_ENCRYPTION ?= OFF
+
 # Optional dependency prefixes. Leave these empty when the dependencies are
 # installed in a standard system location. CMake will then search normally.
 NATS_ROOT ?=
@@ -72,7 +79,7 @@ INSTALL_PREFIX ?=
 
 # Configure and build in one invocation. The line must begin with a tab.
 build:
-	$(CMAKE) -S . -B "$(BUILD_DIR)" $(GENERATOR_ARGUMENT) -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) -DCMAKE_PREFIX_PATH="$(CMAKE_PREFIX_PATH)" -DNATS_ROOT="$(NATS_ROOT)" -DOPENSSL_ROOT_DIR="$(OPENSSL_ROOT_DIR)" -DOPENSSL_USE_STATIC_LIBS=TRUE && $(CMAKE) --build "$(BUILD_DIR)" --config "$(CMAKE_BUILD_TYPE)" --parallel "$(BUILD_JOBS)"
+	$(CMAKE) -S . -B "$(BUILD_DIR)" $(GENERATOR_ARGUMENT) -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) -DCMAKE_PREFIX_PATH="$(CMAKE_PREFIX_PATH)" -DNATS_ROOT="$(NATS_ROOT)" -DOPENSSL_ROOT_DIR="$(OPENSSL_ROOT_DIR)" -DEQUINOX_ENABLE_ENCRYPTION=$(ENABLE_ENCRYPTION) && $(CMAKE) --build "$(BUILD_DIR)" --config "$(CMAKE_BUILD_TYPE)" --parallel "$(BUILD_JOBS)"
 
 # Install the two command-line programs using the install rules declared by
 # the CMake project. A non-empty INSTALL_PREFIX overrides CMake's configured

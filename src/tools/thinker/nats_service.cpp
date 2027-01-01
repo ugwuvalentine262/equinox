@@ -134,6 +134,12 @@ bool connect_and_subscribe(const runtime_config& settings, shared_state& shared,
         natsOptions* options = nullptr;
         natsStatus status = natsOptions_Create(&options);
         if (status == NATS_OK) status = natsOptions_SetURL(options, settings.url.c_str());
+#if EQUINOX_ENABLE_ENCRYPTION
+        // This binary was configured for encrypted NATS traffic. Ask the
+        // NATS C client to negotiate TLS for this connection; the nats.c
+        // library used at build time must itself include TLS support.
+        if (status == NATS_OK) status = natsOptions_SetSecure(options, true);
+#endif
         if (status == NATS_OK) status = natsOptions_SetClosedCB(options, on_connection_closed, &shared);
         if (status == NATS_OK) {
             status = natsConnection_Connect(&nats.connection, options);

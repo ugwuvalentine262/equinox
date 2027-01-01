@@ -150,7 +150,9 @@ struct runtime_config {
     std::optional<std::string> report_file;         // empty = do not write a report
 
     // Online-only settings.
-    std::string nats_url;           // "nats://address:port"
+    // "nats://address:port"; the build-time EQUINOX_ENABLE_ENCRYPTION option
+    // separately decides whether the client requires TLS on this connection.
+    std::string nats_url;
     std::string trainset_subject;   // where training requests arrive
     std::string model_subject;      // where trained models are published
     std::string shutdown_subject;   // where the stop signal arrives

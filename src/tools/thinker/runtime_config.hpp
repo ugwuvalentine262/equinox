@@ -35,7 +35,10 @@
 //  retry.attempts, limits.max_model_bytes, limits.max_state_bytes,
 //  limits.model_pending_bytes and limits.state_pending_bytes. The address and
 //  port form the NATS URL `nats://address:port`; subjects are used exactly as
-//  supplied.
+//  supplied. TLS is selected at build time with EQUINOX_ENABLE_ENCRYPTION,
+//  rather than through another runtime JSON field. When enabled, the client
+//  requires the NATS server to negotiate TLS even though the URL scheme stays
+//  `nats://`.
 //
 //  Connecting (the "retry" object, both members required)
 //  ------------------------------------------------------
@@ -128,7 +131,9 @@ namespace equinox::thinker {
 
 // Plain bundle of the validated values read from the runtime JSON file.
 struct runtime_config {
-    std::string url;                  // "nats://address:port"
+    // "nats://address:port"; TLS is required when the binary was built with
+    // EQUINOX_ENABLE_ENCRYPTION=ON.
+    std::string url;
     std::string state_subject;        // where state samples arrive
     std::string model_subject;        // where model messages arrive
     std::string predictions_subject;  // where predictions are published

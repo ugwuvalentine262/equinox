@@ -34,15 +34,16 @@
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/common")
 
 # -----------------------------------------------------------------------------
-# Platform libraries required by static NATS/OpenSSL
+# Platform libraries required by static NATS and optional OpenSSL TLS
 # -----------------------------------------------------------------------------
 
 # Threads::Threads was located in the root CMakeLists.txt.
 set(EQUINOX_PLATFORM_LIBRARIES Threads::Threads)
 
 if(WIN32)
-    # NATS uses Winsock. Static OpenSSL/NATS builds may also require these
-    # Windows system libraries depending on how the dependency was compiled.
+    # NATS uses Winsock. Static NATS builds and optional static OpenSSL builds
+    # may also require these Windows system libraries depending on how the
+    # dependencies were compiled.
     list(APPEND EQUINOX_PLATFORM_LIBRARIES
         ws2_32
         advapi32
@@ -50,7 +51,7 @@ if(WIN32)
         bcrypt
     )
 elseif(UNIX)
-    # dl is needed by some Unix OpenSSL/NATS builds; CMAKE_DL_LIBS is empty on
+    # dl is needed by some Unix NATS/OpenSSL builds; CMAKE_DL_LIBS is empty on
     # platforms where it is not needed.
     if(CMAKE_DL_LIBS)
         list(APPEND EQUINOX_PLATFORM_LIBRARIES ${CMAKE_DL_LIBS})
@@ -61,19 +62,24 @@ endif()
 # Everything a tool links besides equinox-core
 # -----------------------------------------------------------------------------
 
-# Both programs talk to NATS over TLS-capable static libraries, so they link
-# the same set. The order matters for static linking on some linkers: NATS
-# comes first (it needs OpenSSL), then OpenSSL (it needs the platform
-# libraries), then the platform libraries.
+# Both programs use the same NATS and platform libraries. OpenSSL is appended
+# only when TLS encryption is enabled. The order matters for static linking on
+# some linkers: NATS comes first, then OpenSSL when present, then platform
+# libraries.
 #
 # equinox-core itself does NOT need any of these: it contains no networking
 # code. That is why they are listed here and not in src/core/CMakeLists.txt.
 set(EQUINOX_TOOLS_LINK_LIBRARIES
     cnats::nats_static
-    OpenSSL::SSL
-    OpenSSL::Crypto
     ${EQUINOX_PLATFORM_LIBRARIES}
 )
+
+if(EQUINOX_ENABLE_ENCRYPTION)
+    # The NATS client calls OpenSSL for TLS when nats.c was built with TLS
+    # support. Linking these targets makes the cryptographic implementation
+    # available to both Equinox services.
+    list(INSERT EQUINOX_TOOLS_LINK_LIBRARIES 1 OpenSSL::SSL OpenSSL::Crypto)
+endif()
 
 # -----------------------------------------------------------------------------
 # The programs
@@ -81,6 +87,19 @@ set(EQUINOX_TOOLS_LINK_LIBRARIES
 
 add_subdirectory(learner)
 add_subdirectory(thinker)
+
+# Give both connection implementations one explicit, numeric compile-time
+# switch. The source can then enable natsOptions_SetSecure() only for TLS
+# builds while the default build makes no secure-connection API call.
+if(EQUINOX_ENABLE_ENCRYPTION)
+    set(EQUINOX_ENCRYPTION_DEFINE 1)
+else()
+    set(EQUINOX_ENCRYPTION_DEFINE 0)
+endif()
+target_compile_definitions(equinox-learner PRIVATE
+    EQUINOX_ENABLE_ENCRYPTION=${EQUINOX_ENCRYPTION_DEFINE})
+target_compile_definitions(equinox-thinker PRIVATE
+    EQUINOX_ENABLE_ENCRYPTION=${EQUINOX_ENCRYPTION_DEFINE})
 
 # Install only the user-facing command-line programs. equinox-core is linked
 # statically into these executables and is not exposed as a separately

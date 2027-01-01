@@ -40,13 +40,20 @@ predictions. Prediction scores rank outputs; they are not probabilities.
 
 ## Build requirements
 
-The build scripts require CMake 3.20+, a C++20 compiler, OpenSSL, and an
-installed NATS C package exporting `cnats::nats_static`. The Makefile accepts
-dependency path overrides, for example:
+The build scripts require CMake 3.20+, a C++20 compiler, and an installed NATS
+C package exporting `cnats::nats_static`. NATS encryption is off by default.
+When enabled, Equinox requires OpenSSL and a NATS C library built with TLS
+support; both online services then require a secure NATS connection. For
+example:
 
 ```sh
-make NATS_ROOT=/path/to/nats OPENSSL_ROOT_DIR=/path/to/openssl
+make ENABLE_ENCRYPTION=ON NATS_ROOT=/path/to/nats OPENSSL_ROOT_DIR=/path/to/openssl
 ```
+
+The equivalent CMake switch is `-DEQUINOX_ENABLE_ENCRYPTION=ON`. With the
+default OFF setting, Equinox does not directly find or link OpenSSL and the
+clients use plain NATS connections. Use an nats.c build without TLS support
+if you also need to avoid OpenSSL being pulled in transitively by that package.
 
 The root build is intended to place binaries in `build/bin/`:
 

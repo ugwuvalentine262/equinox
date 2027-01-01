@@ -32,8 +32,8 @@ add_executable(equinox-learner
 #   equinox-core                   - the Equinox library. Linking it also
 #                                     gives this target the core's public
 #                                     include folder and its C++20 requirement.
-#   EQUINOX_TOOLS_LINK_LIBRARIES   - NATS, OpenSSL and the platform libraries
-#                                     (built in src/tools/CMakeLists.txt).
+#   EQUINOX_TOOLS_LINK_LIBRARIES   - NATS, optional OpenSSL, and platform
+#                                     libraries (built in src/tools/CMakeLists.txt).
 #
 # The shared common/ include folder was already added by src/tools/CMakeLists.txt.
 target_link_libraries(equinox-learner PRIVATE

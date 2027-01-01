@@ -137,6 +137,8 @@ MODES
            exit status is 1.
 
   online   A service that listens on NATS.
+             - TLS is required when Equinox was built with
+               EQUINOX_ENABLE_ENCRYPTION=ON; otherwise the connection is plain.
              - subscriptions.trainset  subject we LISTEN on. Each chunked
                    message is {"hyperparameters": {...}, "trainset": {...}}
              - publications.model      subject we PUBLISH the serialized

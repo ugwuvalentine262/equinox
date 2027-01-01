@@ -294,6 +294,14 @@ bool connect_online(const runtime_config& settings, online_state& state,
         if (status == NATS_OK) {
             status = natsOptions_SetURL(options, settings.nats_url.c_str());
         }
+#if EQUINOX_ENABLE_ENCRYPTION
+        // This binary was configured for encrypted NATS traffic. Ask the
+        // NATS C client to negotiate TLS for this connection; the nats.c
+        // library used at build time must itself include TLS support.
+        if (status == NATS_OK) {
+            status = natsOptions_SetSecure(options, true);
+        }
+#endif
         if (status == NATS_OK) {
             status = natsOptions_SetClosedCB(options, on_connection_closed, &state);
         }
