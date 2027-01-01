@@ -14,8 +14,10 @@
 project(EquinoxLearner VERSION 1.0.0 LANGUAGES CXX)
 
 # The program's source files. The learning algorithm itself lives in
-# equinox-core; these files are the program around it. The headers are listed
-# so that IDEs show them in the project (they are not compiled on their own).
+# equinox-core; these files provide command-line parsing, configuration,
+# reporting, and the optional online NATS service around it. CMake compiles
+# the .cpp files and lists the headers for IDE/project organization; headers
+# are not compiled as separate translation units.
 add_executable(equinox-learner
     main.cpp             # start-up: command line, settings, log, mode
     command_line.cpp     # options, help text, version
@@ -32,15 +34,25 @@ add_executable(equinox-learner
 #   equinox-core                   - the Equinox library. Linking it also
 #                                     gives this target the core's public
 #                                     include folder and its C++20 requirement.
-#   EQUINOX_TOOLS_LINK_LIBRARIES   - NATS, optional OpenSSL, and platform
-#                                     libraries (built in src/tools/CMakeLists.txt).
+#   EQUINOX_TOOLS_LINK_LIBRARIES   - selected static/shared NATS, optional
+#                                     OpenSSL, and platform libraries (built
+#                                     in src/tools/CMakeLists.txt).
 #
-# The shared common/ include folder was already added by src/tools/CMakeLists.txt.
+# `PRIVATE` means these libraries are needed to build this executable but are
+# not a public dependency contract for another CMake target consuming a learner
+# library (this target is an executable, not a reusable library).
+#
+# The common/ include folder was already added by src/tools/CMakeLists.txt.
 target_link_libraries(equinox-learner PRIVATE
     equinox-core
     ${EQUINOX_TOOLS_LINK_LIBRARIES}
 )
 
+# Derive the preprocessor version values from this directory's `project()`
+# declaration instead of repeating numeric literals here. CMake fills these
+# variables from `project(EquinoxLearner VERSION ...)`, and command_line.cpp
+# uses the macros when printing --version output.
+#
 # Expose the learner's version to the C++ code as three preprocessor macros.
 # These are plain integers, so in command_line.cpp they can be used like this:
 #

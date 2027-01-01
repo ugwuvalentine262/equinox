@@ -1,3 +1,6 @@
+# This project uses CMake features available in 3.20, including the imported
+# targets returned by FindOpenSSL and the modern C++ target properties below.
+# Requiring the version here makes unsupported generators fail immediately.
 cmake_minimum_required(VERSION 3.20)
 
 # ============================================================================
@@ -34,14 +37,16 @@ cmake_minimum_required(VERSION 3.20)
 #  ------------
 #
 #  The repository contains the JSON and SHA-256 headers it uses, but it does
-#  not contain the NATS C library. Configure with an installed NATS C static
-#  library. The option defaults to OFF. OpenSSL is required when encryption is
-#  ON, and may also be needed when the installed nats.c package was built with
-#  TLS support because its exported target can list OpenSSL as a dependency.
+#  not contain the NATS C library or OpenSSL. Configure with an installed NATS
+#  C package; OpenSSL is needed when encryption is ON or the package was built
+#  with TLS support. NATS and OpenSSL linkage are configured independently;
+#  static NATS is selected and static OpenSSL is preferred by default.
 #  Examples:
 #
 #    cmake -S . -B build \
 #      -DNATS_ROOT=/path/to/nats.c/build \
+#      -DEQUINOX_USE_STATIC_NATS=ON \
+#      -DEQUINOX_USE_STATIC_OPENSSL=ON \
 #      -DEQUINOX_ENABLE_ENCRYPTION=ON \
 #      -DOPENSSL_ROOT_DIR=/path/to/openssl
 #
@@ -56,27 +61,49 @@ cmake_minimum_required(VERSION 3.20)
 #  TLS dependency note
 #  -------------------
 #
-#  When encryption is enabled, OpenSSL static libraries are preferred, both
-#  tools link OpenSSL, and their NATS connections require TLS. The installed
-#  nats.c library must also have TLS support. Equinox checks the imported
-#  target's exported OpenSSL dependencies and stops configuration with a
-#  specific error when they are absent. With encryption disabled, a TLS-capable
-#  nats.c package may still require OpenSSL to resolve its exported target;
-#  Equinox simply does not request TLS for its connections.
+#  EQUINOX_USE_STATIC_NATS strictly selects the exported static/shared NATS
+#  target. EQUINOX_USE_STATIC_OPENSSL sets CMake's static-library preference;
+#  it does not strictly verify the selected library type. The user is
+#  responsible for making any shared-library runtime files available to the
+#  OS loader.
+#  When encryption is enabled, the selected nats.c target must report TLS
+#  support through its exported OpenSSL dependencies. Equinox checks this and
+#  stops configuration with a specific error if TLS support is absent.
 #
 # ============================================================================
 
-# The root project. Its version describes the Equinox suite as a whole and is
+# Declare the top-level project before defining options, finding dependencies,
+# or adding subdirectories. Its version describes the Equinox suite as a whole and is
 # INDEPENDENT of the versions of the learner and thinker programs (those are
 # declared in their own CMakeLists.txt files). Format: MAJOR.MINOR.PATCH.
 project(Equinox VERSION 1.0.0 LANGUAGES CXX)
 
-# Encryption is an explicit build-time choice. When ON, both online services
-# enable TLS in their NATS connection options and directly link OpenSSL.
-# Keeping the default OFF preserves plain NATS connections; a TLS-capable NATS
-# package may still require OpenSSL for its own exported link dependencies.
+# Encryption and dependency linkage are separate build-time choices:
+#
+#   EQUINOX_ENABLE_ENCRYPTION
+#     OFF: the online services use ordinary, unencrypted NATS connections.
+#     ON:  both services call the NATS secure-connection API; the selected
+#          nats.c target must have been built with TLS support.
+#
+#   EQUINOX_USE_STATIC_NATS
+#     ON:  require nats.c's exported static target, cnats::nats_static.
+#     OFF: require its exported shared target, cnats::nats.
+#
+#   EQUINOX_USE_STATIC_OPENSSL
+#     ON:  ask FindOpenSSL to prefer static SSL/Crypto libraries.
+#     OFF: use FindOpenSSL's normal search order. This is a preference, so
+#          it does not guarantee that the result is shared when only a static
+#          installation is available.
+#
+# The NATS package can itself refer to OpenSSL in its imported target, even
+# when EQUINOX_ENABLE_ENCRYPTION is OFF. That is why OpenSSL discovery happens
+# before loading the cnats package below.
 option(EQUINOX_ENABLE_ENCRYPTION
     "Enable TLS encryption for Equinox NATS connections" OFF)
+option(EQUINOX_USE_STATIC_NATS
+    "Link the NATS C library statically instead of using a shared library" ON)
+option(EQUINOX_USE_STATIC_OPENSSL
+    "Prefer static OpenSSL libraries instead of shared libraries" ON)
 
 # GNUInstallDirs selects the standard platform-specific destination for the
 # command-line binaries installed by src/tools/CMakeLists.txt.
@@ -116,20 +143,30 @@ endif()
 # -----------------------------------------------------------------------------
 
 if(EQUINOX_ENABLE_ENCRYPTION)
-    # FindOpenSSL honors this variable when selecting imported libraries.
-    # Static preference matches the project's static NATS dependency setup.
-    set(OPENSSL_USE_STATIC_LIBS TRUE CACHE BOOL
-        "Prefer static OpenSSL libraries for Equinox TLS" FORCE)
+    # Encryption needs both SSL and Crypto, so this is a REQUIRED search. The
+    # imported OpenSSL targets are created here before cnats is loaded; the
+    # nats.c package may refer to those targets in its own link interface.
+    # The NATS and OpenSSL linkage selections are independent: this variable
+    # controls only which OpenSSL library type FindOpenSSL prefers.
+    set(OPENSSL_USE_STATIC_LIBS ${EQUINOX_USE_STATIC_OPENSSL} CACHE BOOL
+        "Select static OpenSSL libraries for Equinox" FORCE)
     find_package(OpenSSL REQUIRED COMPONENTS SSL Crypto)
 else()
-    # A TLS-enabled cnats-config.cmake can reference these imported targets
-    # even when Equinox itself will use plain NATS. Find them quietly first so
-    # loading that package succeeds when OpenSSL is installed, without making
-    # OpenSSL a hard requirement for non-TLS NATS packages.
+    # TLS-enabled nats.c packages publish OpenSSL targets as link dependencies.
+    # Find them quietly before find_package(cnats), so those dependencies can
+    # resolve when OpenSSL exists, without making it mandatory for a NATS build
+    # that has no TLS support and an Equinox build that does not request TLS.
+    # QUIET only suppresses the missing-package diagnostic here; if a TLS NATS
+    # package later references absent targets, CMake will still report that.
+    set(OPENSSL_USE_STATIC_LIBS ${EQUINOX_USE_STATIC_OPENSSL} CACHE BOOL
+        "Select static OpenSSL libraries for Equinox" FORCE)
     find_package(OpenSSL QUIET COMPONENTS SSL Crypto)
 endif()
 
 if(TARGET OpenSSL::SSL AND TARGET OpenSSL::Crypto)
+    # This reports that FindOpenSSL supplied both imported targets. It does not
+    # by itself turn TLS on; the service code only calls SetSecure when the
+    # separate EQUINOX_ENABLE_ENCRYPTION option is true.
     message(STATUS "Equinox: OpenSSL SSL and Crypto targets are available")
 elseif(EQUINOX_ENABLE_ENCRYPTION)
     message(FATAL_ERROR
@@ -137,18 +174,24 @@ elseif(EQUINOX_ENABLE_ENCRYPTION)
         "Install OpenSSL and set OPENSSL_ROOT_DIR if needed.")
 endif()
 
-# Threads are needed by the NATS client and by the learner's online condition
-# variable/callback design. CMake chooses the correct platform implementation.
+# Threads are needed by nats.c and by the learner's online condition-variable
+# and callback design. FindThreads creates Threads::Threads, which carries the
+# platform-specific compiler and linker settings to the executable targets.
 find_package(Threads REQUIRED)
 
 # -----------------------------------------------------------------------------
 # NATS C static library discovery through the installed CMake package
 # -----------------------------------------------------------------------------
 
-# nats.c installs `cnats-config.cmake`, which exports the static target
-# `cnats::nats_static`. NATS_ROOT is optional; when supplied, adding it to
-# CMAKE_PREFIX_PATH lets find_package locate that installed package without
-# requiring the caller to repeat the prefix separately.
+# nats.c installs `cnats-config.cmake`, which creates imported CMake targets
+# for whichever library forms were installed. In the nats.c package, the
+# target names are `cnats::nats_static` for the archive and `cnats::nats` for
+# the shared library. `find_package` loads those target descriptions; the
+# target selection below chooses exactly one for Equinox's tools.
+#
+# NATS_ROOT is an optional install prefix. If provided, prepend it to
+# CMAKE_PREFIX_PATH so find_package can locate its config file. CMAKE_PREFIX_PATH
+# remains available for additional package locations supplied by the caller.
 set(NATS_ROOT "" CACHE PATH
     "Install prefix containing lib/cmake/cnats/cnats-config.cmake")
 if(NATS_ROOT)
@@ -157,19 +200,38 @@ endif()
 
 find_package(cnats CONFIG REQUIRED)
 
-if(NOT TARGET cnats::nats_static)
-    message(FATAL_ERROR
-        "The installed nats.c CMake package was found, but it does not export "
-        "cnats::nats_static. Rebuild/install nats.c with its static library "
-        "and CMake export targets enabled.")
+# Turn the user-facing ON/OFF setting into the exact imported target name. This
+# is a strict choice: we do not silently fall back to the other linkage type.
+if(EQUINOX_USE_STATIC_NATS)
+    set(EQUINOX_NATS_TARGET cnats::nats_static)
+else()
+    set(EQUINOX_NATS_TARGET cnats::nats)
 endif()
 
-# nats.c's installed CMake target records OpenSSL::SSL and OpenSSL::Crypto
-# in its interface when that library was built with TLS support. Inspect that
-# exported contract instead of merely checking whether OpenSSL is installed:
-# finding OpenSSL alone cannot make a TLS-disabled nats.c library secure.
+# A package can be found successfully while omitting one library form. Check
+# that the requested imported target exists now, producing a useful message
+# during configuration instead of an obscure target-not-found link failure.
+if(NOT TARGET ${EQUINOX_NATS_TARGET})
+    if(EQUINOX_USE_STATIC_NATS)
+        set(EQUINOX_NATS_LINKAGE_DESCRIPTION "static")
+    else()
+        set(EQUINOX_NATS_LINKAGE_DESCRIPTION "shared")
+    endif()
+    message(FATAL_ERROR
+        "The installed nats.c CMake package does not export the requested "
+        "${EQUINOX_NATS_LINKAGE_DESCRIPTION} target ${EQUINOX_NATS_TARGET}. "
+        "EQUINOX_USE_STATIC_NATS selected this library type. "
+        "Install nats.c with the matching library type enabled, or change "
+        "EQUINOX_USE_STATIC_NATS.")
+endif()
+
+# nats.c's installed CMake target records OpenSSL::SSL and OpenSSL::Crypto in
+# INTERFACE_LINK_LIBRARIES when built with TLS support. Inspect the selected
+# target's exported contract to distinguish TLS capability from the mere fact
+# that Equinox found OpenSSL. Having OpenSSL installed cannot add TLS support
+# to a nats.c binary that was compiled without it.
 get_target_property(EQUINOX_CNATS_INTERFACE_LIBRARIES
-    cnats::nats_static INTERFACE_LINK_LIBRARIES)
+    ${EQUINOX_NATS_TARGET} INTERFACE_LINK_LIBRARIES)
 set(EQUINOX_CNATS_HAS_TLS FALSE)
 if(EQUINOX_CNATS_INTERFACE_LIBRARIES)
     if("OpenSSL::SSL" IN_LIST EQUINOX_CNATS_INTERFACE_LIBRARIES
@@ -178,29 +240,35 @@ if(EQUINOX_CNATS_INTERFACE_LIBRARIES)
     endif()
 endif()
 
+# If TLS was requested but the chosen NATS library declares no OpenSSL targets,
+# stop before compiling Equinox. The missing feature belongs to the installed
+# nats.c build, so the diagnostic tells the user to rebuild that dependency.
 if(EQUINOX_ENABLE_ENCRYPTION AND NOT EQUINOX_CNATS_HAS_TLS)
     message(FATAL_ERROR
-        "EQUINOX_ENABLE_ENCRYPTION is ON, but cnats::nats_static does not "
+        "EQUINOX_ENABLE_ENCRYPTION is ON, but ${EQUINOX_NATS_TARGET} does not "
         "declare OpenSSL::SSL and OpenSSL::Crypto as link dependencies. "
         "The selected nats.c package appears to have been built without TLS; "
         "rebuild and reinstall nats.c with TLS support, then configure again.")
 endif()
 
+# Print the capability reported by the selected NATS package. This is separate
+# from the TLS-on/off choice printed in the final summary below.
 if(EQUINOX_CNATS_HAS_TLS)
     message(STATUS "Equinox: NATS package reports TLS support")
 else()
     message(STATUS "Equinox: NATS package reports no TLS support")
 endif()
 
-message(STATUS "Equinox: NATS target = cnats::nats_static")
+message(STATUS "Equinox: NATS target = ${EQUINOX_NATS_TARGET}")
 
 # -----------------------------------------------------------------------------
 # Sub-folders
 # -----------------------------------------------------------------------------
 
 # The core library comes first because the programs in src/tools link against
-# the `equinox-core` target it defines. (CMake would also accept the opposite
-# order, but this order mirrors the dependency direction and is easier to read.)
+# the `equinox-core` target it defines. CMake records target dependencies, so
+# this ordering is not needed by the linker; it keeps the file organized in
+# dependency order and makes the target available before the tools refer to it.
 add_subdirectory(src/core)
 
 # The programs: equinox-learner and equinox-thinker.
@@ -214,8 +282,21 @@ message(STATUS "")
 message(STATUS "Equinox ${Equinox_VERSION} configuration complete")
 message(STATUS "  C++ standard: C++${CMAKE_CXX_STANDARD}")
 message(STATUS "  Output directory: ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+# This summary repeats the important choices after dependency discovery. It
+# helps diagnose which imported NATS target, linkage preferences, and runtime
+# connection mode CMake placed in the generated build files.
 message(STATUS "  Targets: equinox-core, equinox-learner, equinox-thinker")
-message(STATUS "  NATS: static library requested")
+message(STATUS "  NATS library: ${EQUINOX_NATS_TARGET}")
+if(EQUINOX_USE_STATIC_NATS)
+    message(STATUS "  NATS linkage: static")
+else()
+    message(STATUS "  NATS linkage: shared")
+endif()
+if(EQUINOX_USE_STATIC_OPENSSL)
+    message(STATUS "  OpenSSL linkage preference: static (when used)")
+else()
+    message(STATUS "  OpenSSL linkage preference: shared (when used)")
+endif()
 if(EQUINOX_ENABLE_ENCRYPTION)
     message(STATUS "  NATS encryption: enabled (client TLS required)")
 else()

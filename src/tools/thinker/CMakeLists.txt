@@ -13,9 +13,10 @@
 # EquinoxThinker_VERSION_MINOR and EquinoxThinker_VERSION_PATCH).
 project(EquinoxThinker VERSION 1.0.0 LANGUAGES CXX)
 
-# The program's source files, all in this same folder. All the learning and
-# prediction logic lives in equinox-core; these files are the NATS service
-# around it.
+# The program's source files, all in this same folder. The model evaluation
+# logic lives in equinox-core; these files implement the command-line process,
+# runtime configuration, NATS service, and message-to-prediction flow around
+# it.
 #
 # Every new .cpp file must be added to this list, otherwise it is not compiled
 # and the build stops with "undefined reference" / "unresolved external"
@@ -41,11 +42,13 @@ add_executable(equinox-thinker
 #   equinox-core                   - the Equinox library. Linking it also
 #                                     gives this target the core's public
 #                                     include folder and its C++20 requirement.
-#   EQUINOX_TOOLS_LINK_LIBRARIES   - NATS, optional OpenSSL, and platform
-#                                     libraries (built in src/tools/CMakeLists.txt).
+#   EQUINOX_TOOLS_LINK_LIBRARIES   - selected static/shared NATS, optional
+#                                     OpenSSL, and platform libraries (built
+#                                     in src/tools/CMakeLists.txt).
 #                                     This shared list includes Threads::Threads.
 #
-# The shared common/ include folder was already added by src/tools/CMakeLists.txt.
+# `PRIVATE` keeps these dependencies on the executable's own link command.
+# The common/ include folder was already added by src/tools/CMakeLists.txt.
 #
 # Because equinox-core is a static library, the linker only copies the parts
 # the thinker actually uses, so the learner's training code is left out.
@@ -54,6 +57,11 @@ target_link_libraries(equinox-thinker PRIVATE
     ${EQUINOX_TOOLS_LINK_LIBRARIES}
 )
 
+# Derive the preprocessor version values from this directory's `project()`
+# declaration instead of repeating numeric literals here. CMake fills these
+# variables from `project(EquinoxThinker VERSION ...)`, and command_line.cpp
+# uses the macros when printing --version output.
+#
 # Expose the thinker's version to the C++ code as three preprocessor macros.
 # These are plain integers, so in main.cpp they can be used like this:
 #

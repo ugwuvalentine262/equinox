@@ -41,24 +41,44 @@ predictions. Prediction scores rank outputs; they are not probabilities.
 ## Build requirements
 
 The build scripts require CMake 3.20+, a C++20 compiler, and an installed NATS
-C package exporting `cnats::nats_static`. Client TLS is off by default. When
-enabled, both online services require a secure connection and Equinox requires
-OpenSSL plus an nats.c library built with TLS support:
+C package exporting the selected static or shared CMake target. Client TLS is
+off by default. When enabled, both online services require a secure connection
+and Equinox requires OpenSSL plus an nats.c library built with TLS support.
+Static NATS is selected and static OpenSSL is preferred by default. Set
+`USE_STATIC_NATS=OFF` and/or `USE_STATIC_OPENSSL=OFF` with Make, or use the
+matching `EQUINOX_USE_STATIC_NATS` and `EQUINOX_USE_STATIC_OPENSSL` CMake
+options, to request shared libraries:
 
 ```sh
 make ENABLE_ENCRYPTION=ON NATS_ROOT=/path/to/nats OPENSSL_ROOT_DIR=/path/to/openssl
+make USE_STATIC_NATS=OFF USE_STATIC_OPENSSL=OFF
+make USE_STATIC_NATS=ON USE_STATIC_OPENSSL=OFF
 ```
 
-The equivalent CMake switch is `-DEQUINOX_ENABLE_ENCRYPTION=ON`. This option
-controls whether Equinox asks the NATS client to use TLS. A TLS-capable nats.c
-package can still require OpenSSL when the option is OFF, because its exported
-CMake target may list OpenSSL as a dependency. With the default OFF setting,
-Equinox clients use plain NATS connections.
+The equivalent CMake switches are `-DEQUINOX_ENABLE_ENCRYPTION=ON`,
+`-DEQUINOX_USE_STATIC_NATS=OFF`, and `-DEQUINOX_USE_STATIC_OPENSSL=OFF`.
+The encryption option controls whether Equinox asks the NATS client to use
+TLS. A TLS-capable nats.c package can still
+require OpenSSL when encryption is OFF, because its exported CMake target may
+list OpenSSL as a dependency. With encryption OFF, Equinox clients use plain
+NATS connections.
 
-When the option is ON, CMake checks whether `cnats::nats_static` exports both
-`OpenSSL::SSL` and `OpenSSL::Crypto` dependencies. If it does not, configuration
-stops with an error explaining that the selected nats.c package needs to be
-rebuilt with TLS support.
+When encryption is ON, CMake checks whether the selected NATS target exports
+both `OpenSSL::SSL` and `OpenSSL::Crypto` dependencies. If it does not,
+configuration stops with an error explaining that the selected nats.c package
+needs to be rebuilt with TLS support. The NATS static choice expects
+`cnats::nats_static`; the shared choice expects `cnats::nats`. OpenSSL linkage
+is independently controlled by the `EQUINOX_USE_STATIC_OPENSSL` preference.
+Unlike NATS target selection, this sets CMake's `OPENSSL_USE_STATIC_LIBS`
+search behavior: ON prefers static libraries, while OFF uses CMake's normal
+library search order. OFF may still find static OpenSSL if no shared library
+is available. CMake fails when OpenSSL itself is required but unavailable; it
+does not currently reject a found library solely because its type differs
+from the preference.
+
+Equinox does not copy runtime libraries into the install directory. Make any
+selected shared libraries available through the platform's normal loader
+search paths (for example, `PATH` on Windows) when running the executables.
 
 The NATS server must also be configured to accept TLS before clients built
 with encryption enabled can connect. Server configuration and certificates

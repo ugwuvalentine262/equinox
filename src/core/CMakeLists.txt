@@ -23,9 +23,11 @@
 #
 # ============================================================================
 
-# `STATIC` makes the core a conventional archive/library. The linker pulls in
-# the object files needed by each executable, so the thinker does not need to
-# use the learner's implementation just because both are part of this target.
+# Declare one named CMake target rather than manually compiling the same core
+# implementation files into both programs. `STATIC` produces an archive (or
+# the platform's equivalent); the final linker then pulls in the object files
+# needed by each executable. The thinker therefore does not include learner
+# implementation objects merely because both tools link this target.
 add_library(equinox-core STATIC
     # ------------------------------------------------------------------------
     # Shared data and model types
