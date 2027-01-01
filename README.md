@@ -173,11 +173,15 @@ established connection is lost.
 
 Nodes and leaf records each have their own native-endian binary record. A
 complete tree wraps its goal id, node record, and leaf record in a versioned
-envelope with a byte-order marker and SHA-256 digest. Boost models contain
-ordered tree records. Tree construction checks the packed node graph,
-descriptor encodings, path-local derived references, leaf indexes, and leaf
-bindings. The digest detects payload corruption; it does not authenticate the
-writer.
+envelope with a byte-order marker and SHA-256 digest. A boost model is the
+ordered concatenation of its tree records and ends at EOF: it has no outer
+start marker, tree count, or end marker, and no data can follow it in the same
+stream. An empty stream represents an empty boost model. Tree construction
+checks the packed node graph, descriptor encodings, path-local derived
+references, leaf indexes, and leaf bindings. The digest detects payload
+corruption; it does not authenticate the writer. Previously serialized boost
+models using an outer marker and tree count must be rewritten in the current
+format.
 
 Models are native-endian and are rejected on machines with the opposite byte
 order. Open model files in binary mode.

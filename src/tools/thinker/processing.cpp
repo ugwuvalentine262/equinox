@@ -111,9 +111,9 @@ model_ptr load_model(const std::string& payload) {
         model_ptr model = std::make_unique<equinox::boost>();
         if (!model->read(stream)) return nullptr;
 
-        // read() stops right after the model's end marker. Anything left over
-        // means this is not the payload we expect.
-        if (stream.peek() != std::char_traits<char>::eof()) return nullptr;
+        // boost::read() consumes the consecutive tree records through clean
+        // EOF. Its format has no end marker or outer length; trailing bytes
+        // would be parsed as another tree and make read() fail.
         return model;
     } catch (const std::exception& exception) {
         std::cerr << "model loading threw an exception: " << exception.what() << '\n';

@@ -76,64 +76,47 @@ public:
     // Serialization
     // ------------------------------------------------------------------------
     //
-    // The boost-level record is a start marker, a count, the tree records and
-    // an end marker:
+    // A boost model is serialized as the direct concatenation of its tree
+    // records, in ensemble order:
     //
-    //     19 bytes  "EQUINOX-BOOST-START"
-    //     uint64_t  number of trees
-    //     tree      tree record 0
-    //     tree      tree record 1
-    //     ...
-    //     17 bytes  "EQUINOX-BOOST-END"
+    //     tree record 0 | tree record 1 | ... | tree record N-1 | EOF
     //
-    // The markers are raw ASCII bytes: no terminating '\0', no length prefix
-    // and no padding.
+    // There is no boost-level start marker, tree count, or end marker. Each
+    // tree record is self-delimiting and validates its own format version,
+    // byte order, payload length, digest, and semantics. The boost reader
+    // repeatedly calls tree::read() until it reaches clean EOF before any
+    // bytes of another tree magic have been consumed. A failed read after
+    // consuming any bytes is a malformed or truncated tree, including a
+    // partial magic at the end, and fails the entire boost read.
     //
-    // The count is written in the host's native representation.  There is no
-    // boost-level endianness marker or format version by design: the tree
-    // records already carry their own complete serialization envelope,
-    // including their version and endianness marker.  Consequently the outer
-    // layer supplies only sequence framing, while tree::read() and
-    // tree::write() remain the authority for every tree's compatibility
-    // and integrity checks.
+    // EOF is the only ensemble boundary: nothing may follow the last tree in
+    // the same stream. Consequently a serialized boost model cannot be
+    // followed by another object. The empty ensemble is represented by an
+    // empty stream, and is valid.
     //
-    // No boost-level SHA-256 digest is stored.  Adding one would duplicate
-    // integrity coverage already provided independently by every tree and
-    // would make the container responsible for details that belong to the
-    // decision tree format.
+    // The boost layer has no outer digest or byte-order marker. Those checks
+    // belong to each tree's complete record format; no second integrity
+    // envelope is needed around the sequence.
 
-    // IMPLEMENTING THIS IN boost.cpp
-    //
-    // Define the markers in boost.cpp, in an anonymous namespace, not in
-    // this header:
-    //
-    //     constexpr char magic_start[] = "EQUINOX-BOOST-START";
-    //     constexpr char magic_end[] = "EQUINOX-BOOST-END";
-    //
-    // Each array ends with a '\0' that is NOT serialized, so write and
-    // compare exactly sizeof(...) - 1 bytes.
-
-    // Writes the start marker, the decision tree count, every decision tree in
-    // ensemble order and the end marker.  Invalid
-    // decision trees cannot be serialized because decision tree::write() rejects them.
-    // An empty ensemble is valid: it is written with a count of 0 and reads
-    // back as an empty model.
-    // The implementation first assembles the complete model in a temporary
-    // binary stream, so a failure while building a later decision tree does not leave
-    // a partial boost record in the caller's output stream.
+    // WRITE assembles every tree record into a temporary binary stream before
+    // copying the complete sequence to `out`. A bad tree therefore cannot
+    // leave a partial model in the caller's stream; the destination stream
+    // itself can still fail during the final copy. An empty ensemble writes
+    // zero bytes and returns success.
     bool write(std::ostream&) const;
 
-    // Reads one boost record, replacing the current ensemble only after both
-    // markers, the count and every tree have been read successfully.  A
-    // missing, truncated or different marker makes the read fail.  The stream
-    // is left positioned immediately after the end marker; this permits
-    // another serialized object to follow the model.  Bytes after that marker
-    // are therefore not treated as boost-level trailing data.
+    // READ accumulates tree records into a temporary ensemble until clean EOF.
+    // The current model is replaced only after that EOF boundary is confirmed.
+    // If tree::read() returns false, success is possible only when it consumed
+    // no tree-magic bytes, the stream is at EOF, and the stream is not bad.
+    // If any magic bytes were consumed, the last tree was malformed/truncated;
+    // if EOF was not reached, the stream failed unexpectedly. Both conditions
+    // return false and preserve this model unchanged.
     //
-    // A failed read leaves the existing ensemble unchanged.  Individual
-    // tree::read() calls perform their own validation and integrity checks;
-    // this function additionally verifies that the declared count can safely
-    // be represented by the host vector implementation before allocating.
+    // The stream is consumed through EOF on success. This is intentional:
+    // trailing bytes cannot be interpreted as a following object because EOF
+    // terminates the boost serialization itself. An empty input stream loads
+    // a valid empty ensemble.
     bool read(std::istream&);
 
 private:

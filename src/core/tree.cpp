@@ -610,21 +610,46 @@ bool tree::write(std::ostream& out) const {
 //
 // The current tree is left untouched until every outer check, nested record,
 // and semantic constructor validation succeeds. The stream is not rewound on
-// failure: this is important to callers reading a sequence of records, and
-// `magic_read` tells them whether this call consumed a valid tree prefix.
+// failure: this matters to callers reading a sequence of records. The
+// `magic_read` output is true once even one byte has been consumed while
+// attempting to read the magic, so callers can distinguish clean EOF at a
+// record boundary from truncated or unexpected trailing bytes.
 bool tree::read(std::istream& in, bool& magic_read) {
     magic_read = false;
 
     try {
-        // Step 1: identify the record. No tree was started if this exact magic
-        // cannot be read, so leave magic_read false in that case.
+        // Step 1: identify the record. Record whether any byte was consumed,
+        // even if the complete magic was not available or did not match. A
+        // zero-byte read at EOF is a clean boundary between tree records;
+        // partial magic at EOF is a truncated tree and must remain a failure.
         std::array<char, kMagicSize> read_magic{};
-        in.read(read_magic.data(), static_cast<std::streamsize>(kMagicSize));
+        try {
+            in.read(read_magic.data(), static_cast<std::streamsize>(kMagicSize));
+        } catch (...) {
+            // Streams with an exception mask may throw on the short read
+            // used to discover EOF. Preserve the consumed-byte fact before
+            // deciding whether it was the expected zero-byte EOF boundary.
+            magic_read = in.gcount() != 0;
+            if (!magic_read && in.eof() && !in.bad()) {
+                return false;
+            }
+            // A partial magic or a non-EOF I/O exception is not a clean
+            // boundary. Let the outer handler log it and return false.
+            throw;
+        }
+        magic_read = in.gcount() != 0;
         if (!in || std::memcmp(read_magic.data(), kMagic, kMagicSize) != 0) {
-            log_error("tree::read", "missing or incorrect tree magic");
+            // A zero-byte read at EOF is the expected end-of-sequence probe
+            // made by boost::read(). Do not log that normal boundary as a
+            // malformed tree. Any consumed byte or non-EOF stream failure is
+            // still an actual missing, incorrect, or truncated magic.
+            if (magic_read || !in.eof() || in.bad()) {
+                log_error("tree::read", "missing or incorrect tree magic");
+            }
             return false;
         }
-        magic_read = true;
+        // A complete matching magic was read. magic_read is already true and
+        // stays true if any later part of this tree record fails.
 
         // Step 2: read the single-byte order marker before any native-order
         // multi-byte fields. Unknown markers and cross-endian input are

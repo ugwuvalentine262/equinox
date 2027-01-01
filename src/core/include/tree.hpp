@@ -135,16 +135,21 @@ public:
 
     // Replaces this tree with one read from `in`.
     //
-    // magic_read lets the caller detect a PARTIAL read. It is false until
-    // the magic "EQUINOX-DT" has been read correctly, and true from then
-    // on, whether the rest of the read succeeds or not. So after a false
-    // return:
-    //     magic_read false: no tree started here;
-    //     magic_read true:  a tree started here but could not be loaded.
+    // magic_read tells the caller whether this call consumed any bytes while
+    // attempting to read the magic "EQUINOX-DT". It becomes true as soon as
+    // even one byte is consumed, including a partial magic at EOF or bytes
+    // that do not match the magic. A full matching magic also leaves it true
+    // for every later failure. So after a false return:
+    //     magic_read false: no byte was available/consumed at this boundary;
+    //     magic_read true:  input started here but was not a valid full tree.
+    //
+    // boost::read() uses the false case together with stream.eof() to detect
+    // the end of its sequence of tree records. The true case always means
+    // malformed, unexpected, or truncated trailing data, never clean EOF.
     //
     //   0. Set magic_read to false.
-    //   1. Read the magic; reject it if it is not "EQUINOX-DT". Otherwise
-    //      set magic_read to true immediately, before reading anything else.
+    //   1. Read the magic; set magic_read according to whether any bytes were
+    //      consumed, then reject it if it is incomplete or not "EQUINOX-DT".
     //   2. Read the endianness byte; reject unknown enum values. If it
     //      differs from this machine's order, write a message to std::clog
     //      saying so, for example

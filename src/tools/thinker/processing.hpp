@@ -12,10 +12,12 @@
 //
 //        [serialized boost model]
 //
-//    There is no configuration in front of it, and bytes after its end
-//    marker are rejected. A model with zero trees is valid: every state message is
-//    then answered with an empty result. The optional "model" file in the
-//    runtime configuration has this same layout.
+//    There is no configuration in front of it. The boost reader consumes
+//    consecutive self-delimiting tree records until clean EOF; any partial or
+//    invalid trailing record is rejected, and no bytes or object may follow
+//    the model in the same stream. An empty stream is a valid zero-tree model:
+//    every state message is then answered with an empty result. The optional
+//    "model" file in the runtime configuration has this same layout.
 //
 //  * State messages (subjects.subscriptions.state) are JSON TEXT, one object:
 //
