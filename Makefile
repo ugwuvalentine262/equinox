@@ -2,21 +2,22 @@
 #  Equinox one-command build
 # ============================================================================
 #
-#  The default target intentionally performs both CMake steps in one command:
+#  `make` configures and builds both executables. `make install` builds them
+#  first and installs them through CMake's install rules. Builds use two jobs
+#  by default; BUILD_JOBS can override that number.
 #
-#      make
+#      make BUILD_JOBS=4
+#      make install INSTALL_PREFIX=/opt/equinox
 #      make clean
 #
-#  1. Configure the project and generate the build files.
-#  2. Build both equinox-learner and equinox-thinker.
-#
 #  `make clean` removes the configured build directory, including generated
-#  files and binaries. Override `BUILD_DIR` on either command to use a
-#  different build location.
+#  files and binaries. It does not remove files installed by `make install`.
+#  Override BUILD_DIR on any target to use a different build location.
 #
-#  The second step runs only when the first one succeeds because the commands
-#  are joined with `&&`. This means a missing dependency produces the CMake
-#  diagnostic instead of a confusing compiler/linker error afterward.
+#  Configuration and compilation are joined with `&&`, so a missing
+#  dependency produces the configure diagnostic instead of a later compiler
+#  or linker error. The install target depends on build, so it installs the
+#  just-configured and just-built executables.
 #
 #  Dependency paths are intentionally empty by default so the build works with
 #  normal system/package-manager installations on Linux, macOS, and Windows.
@@ -47,6 +48,11 @@ endif
 # Where CMake places generated files and the final binaries.
 BUILD_DIR ?= build
 
+# Maximum number of build jobs CMake may run at once. Keep the default modest
+# for machines with limited CPU or memory; callers may request more with, for
+# example, `make BUILD_JOBS=4`.
+BUILD_JOBS ?= 2
+
 # Release is appropriate for the command-line services. Override with
 # CMAKE_BUILD_TYPE=Debug while investigating a problem.
 CMAKE_BUILD_TYPE ?= Release
@@ -57,11 +63,22 @@ NATS_ROOT ?=
 OPENSSL_ROOT_DIR ?=
 CMAKE_PREFIX_PATH ?=
 
-.PHONY: build clean
+# Optional installation prefix. When empty, CMake uses its platform default
+# (usually /usr/local on Unix-like systems). Override with, for example,
+# `make install INSTALL_PREFIX=/opt/equinox`.
+INSTALL_PREFIX ?=
+
+.PHONY: build install clean
 
 # Configure and build in one invocation. The line must begin with a tab.
 build:
-	$(CMAKE) -S . -B "$(BUILD_DIR)" $(GENERATOR_ARGUMENT) -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) -DCMAKE_PREFIX_PATH="$(CMAKE_PREFIX_PATH)" -DNATS_ROOT="$(NATS_ROOT)" -DOPENSSL_ROOT_DIR="$(OPENSSL_ROOT_DIR)" -DOPENSSL_USE_STATIC_LIBS=TRUE && $(CMAKE) --build "$(BUILD_DIR)" --parallel
+	$(CMAKE) -S . -B "$(BUILD_DIR)" $(GENERATOR_ARGUMENT) -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) -DCMAKE_PREFIX_PATH="$(CMAKE_PREFIX_PATH)" -DNATS_ROOT="$(NATS_ROOT)" -DOPENSSL_ROOT_DIR="$(OPENSSL_ROOT_DIR)" -DOPENSSL_USE_STATIC_LIBS=TRUE && $(CMAKE) --build "$(BUILD_DIR)" --config "$(CMAKE_BUILD_TYPE)" --parallel "$(BUILD_JOBS)"
+
+# Install the two command-line programs using the install rules declared by
+# the CMake project. A non-empty INSTALL_PREFIX overrides CMake's configured
+# default for this install invocation only.
+install: build
+	$(CMAKE) --install "$(BUILD_DIR)" --config "$(CMAKE_BUILD_TYPE)" $(if $(strip $(INSTALL_PREFIX)),--prefix "$(INSTALL_PREFIX)")
 
 # Remove the configured build directory, including generated files and
 # binaries. `cmake -E rm -rf` works across Linux, macOS, and Windows and does

@@ -55,6 +55,19 @@ build/bin/equinox-learner
 build/bin/equinox-thinker
 ```
 
+The Makefile uses two parallel build jobs by default. Set `BUILD_JOBS` to
+choose another count, and use `make install` to install both executables:
+
+```sh
+make BUILD_JOBS=4
+make install INSTALL_PREFIX=/opt/equinox
+```
+
+If `INSTALL_PREFIX` is omitted, CMake uses its platform default install
+prefix. The binaries go into that prefix's standard `bin` directory. The
+equivalent direct CMake command is `cmake --install build`; add
+`--prefix <path>` to choose a different destination.
+
 Both programs accept `-c <file>` or `--config <file>`. `--help`, `--version`,
 and `--author` are also supported. Run `--help` for the current full
 configuration reference and exit-status details.

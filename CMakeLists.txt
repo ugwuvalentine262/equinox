@@ -23,7 +23,8 @@ cmake_minimum_required(VERSION 3.20)
 #    2. Sets build-wide options: C++ standard, output folder, warnings.
 #    3. Finds the third-party dependencies (OpenSSL, Threads, NATS) ONCE, so
 #       that a missing dependency fails the configure step immediately.
-#    4. Adds the two sub-folders, `core` first and `tools` second.
+#    4. Adds the two sub-folders, `core` first and `tools` second. The tools
+#       folder also declares install rules for both command-line binaries.
 #
 #  Everything set here (variables, compile options) is inherited by the
 #  sub-folders added with add_subdirectory(), so they do not repeat it.
@@ -61,6 +62,10 @@ cmake_minimum_required(VERSION 3.20)
 # INDEPENDENT of the versions of the learner and thinker programs (those are
 # declared in their own CMakeLists.txt files). Format: MAJOR.MINOR.PATCH.
 project(Equinox VERSION 1.0.0 LANGUAGES CXX)
+
+# GNUInstallDirs selects the standard platform-specific destination for the
+# command-line binaries installed by src/tools/CMakeLists.txt.
+include(GNUInstallDirs)
 
 # The source and public headers require C++20. Requiring the standard prevents
 # a compiler from silently selecting an older language mode.

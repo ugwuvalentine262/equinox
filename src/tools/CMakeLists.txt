@@ -81,3 +81,12 @@ set(EQUINOX_TOOLS_LINK_LIBRARIES
 
 add_subdirectory(learner)
 add_subdirectory(thinker)
+
+# Install only the user-facing command-line programs. equinox-core is linked
+# statically into these executables and is not exposed as a separately
+# installed development library by this project. GNUInstallDirs, included by
+# the root project, selects the standard platform-specific binary directory.
+install(TARGETS equinox-learner equinox-thinker
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    COMPONENT Runtime
+)
