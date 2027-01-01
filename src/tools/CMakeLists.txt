@@ -63,9 +63,10 @@ endif()
 # -----------------------------------------------------------------------------
 
 # Both programs use the same NATS and platform libraries. OpenSSL is appended
-# only when TLS encryption is enabled. The order matters for static linking on
-# some linkers: NATS comes first, then OpenSSL when present, then platform
-# libraries.
+# directly when TLS encryption is enabled; the imported NATS target may also
+# bring its own OpenSSL dependency when its package was built with TLS. The
+# order matters for static linking on some linkers: NATS comes first, then
+# OpenSSL when enabled, then platform libraries.
 #
 # equinox-core itself does NOT need any of these: it contains no networking
 # code. That is why they are listed here and not in src/core/CMakeLists.txt.

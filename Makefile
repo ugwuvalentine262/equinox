@@ -5,7 +5,8 @@
 #  `make` configures and builds both executables. `make install` builds them
 #  first and installs them through CMake's install rules. Builds use two jobs
 #  by default; BUILD_JOBS can override that number. NATS TLS encryption is
-#  disabled by default; set ENABLE_ENCRYPTION=ON to require TLS and OpenSSL.
+#  disabled by default; set ENABLE_ENCRYPTION=ON to require TLS on both client
+#  connections. The NATS package may still need OpenSSL when this is OFF.
 #
 #      make BUILD_JOBS=4
 #      make ENABLE_ENCRYPTION=ON NATS_ROOT=D:/deps/nats OPENSSL_ROOT_DIR=D:/deps/openssl
@@ -23,7 +24,8 @@
 #
 #  Dependency paths are intentionally empty by default so the build works with
 #  normal system/package-manager installations on Linux, macOS, and Windows.
-#  OPENSSL_ROOT_DIR is only needed when ENABLE_ENCRYPTION is ON.
+#  OPENSSL_ROOT_DIR is needed when ENABLE_ENCRYPTION is ON, and may also be
+#  needed to resolve a TLS-capable NATS package when it is OFF.
 #  Every path can be overridden on the make command line, for example:
 #
 #      make NATS_ROOT=D:/deps/nats OPENSSL_ROOT_DIR=D:/deps/openssl

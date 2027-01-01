@@ -41,19 +41,39 @@ predictions. Prediction scores rank outputs; they are not probabilities.
 ## Build requirements
 
 The build scripts require CMake 3.20+, a C++20 compiler, and an installed NATS
-C package exporting `cnats::nats_static`. NATS encryption is off by default.
-When enabled, Equinox requires OpenSSL and a NATS C library built with TLS
-support; both online services then require a secure NATS connection. For
-example:
+C package exporting `cnats::nats_static`. Client TLS is off by default. When
+enabled, both online services require a secure connection and Equinox requires
+OpenSSL plus an nats.c library built with TLS support:
 
 ```sh
 make ENABLE_ENCRYPTION=ON NATS_ROOT=/path/to/nats OPENSSL_ROOT_DIR=/path/to/openssl
 ```
 
-The equivalent CMake switch is `-DEQUINOX_ENABLE_ENCRYPTION=ON`. With the
-default OFF setting, Equinox does not directly find or link OpenSSL and the
-clients use plain NATS connections. Use an nats.c build without TLS support
-if you also need to avoid OpenSSL being pulled in transitively by that package.
+The equivalent CMake switch is `-DEQUINOX_ENABLE_ENCRYPTION=ON`. This option
+controls whether Equinox asks the NATS client to use TLS. A TLS-capable nats.c
+package can still require OpenSSL when the option is OFF, because its exported
+CMake target may list OpenSSL as a dependency. With the default OFF setting,
+Equinox clients use plain NATS connections.
+
+The NATS server must also be configured to accept TLS before clients built
+with encryption enabled can connect. For example, put the certificate and key
+paths in the server configuration and start it with that configuration:
+
+```conf
+port: 4222
+tls {
+  cert_file: "server-cert.pem"
+  key_file: "server-key.pem"
+}
+```
+
+```sh
+nats-server -c server.conf
+```
+
+Use certificates appropriate for the deployment. The Equinox runtime JSON
+still supplies the server address and port; TLS is selected by the build
+option, not by changing the URL scheme.
 
 The root build is intended to place binaries in `build/bin/`:
 

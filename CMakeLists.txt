@@ -35,8 +35,10 @@ cmake_minimum_required(VERSION 3.20)
 #
 #  The repository contains the JSON and SHA-256 headers it uses, but it does
 #  not contain the NATS C library. Configure with an installed NATS C static
-#  library. OpenSSL is required only when EQUINOX_ENABLE_ENCRYPTION is ON.
-#  The option defaults to OFF. Examples:
+#  library. The option defaults to OFF. OpenSSL is required when encryption is
+#  ON, and may also be needed when the installed nats.c package was built with
+#  TLS support because its exported target can list OpenSSL as a dependency.
+#  Examples:
 #
 #    cmake -S . -B build \
 #      -DNATS_ROOT=/path/to/nats.c/build \
@@ -54,10 +56,11 @@ cmake_minimum_required(VERSION 3.20)
 #  TLS dependency note
 #  -------------------
 #
-#  When encryption is enabled, OpenSSL static libraries are preferred and
-#  linked by both tools. The installed nats.c library must also have been
-#  built with TLS support. When encryption is disabled, use an nats.c build
-#  without TLS support if the build must not link OpenSSL transitively.
+#  When encryption is enabled, OpenSSL static libraries are preferred, both
+#  tools link OpenSSL, and their NATS connections require TLS. The installed
+#  nats.c library must also have TLS support. With encryption disabled, a TLS
+#  capable nats.c package may still require OpenSSL to resolve its exported
+#  target; Equinox simply does not request TLS for its connections.
 #
 # ============================================================================
 
@@ -67,8 +70,9 @@ cmake_minimum_required(VERSION 3.20)
 project(Equinox VERSION 1.0.0 LANGUAGES CXX)
 
 # Encryption is an explicit build-time choice. When ON, both online services
-# enable TLS in their NATS connection options and link OpenSSL. Keeping the
-# default OFF preserves plain NATS connections and does not require OpenSSL.
+# enable TLS in their NATS connection options and directly link OpenSSL.
+# Keeping the default OFF preserves plain NATS connections; a TLS-capable NATS
+# package may still require OpenSSL for its own exported link dependencies.
 option(EQUINOX_ENABLE_ENCRYPTION
     "Enable TLS encryption for Equinox NATS connections" OFF)
 
@@ -106,7 +110,7 @@ else()
 endif()
 
 # -----------------------------------------------------------------------------
-# OpenSSL: require it only for TLS-encrypted NATS connections
+# OpenSSL: locate targets before loading nats.c, which may reference them
 # -----------------------------------------------------------------------------
 
 if(EQUINOX_ENABLE_ENCRYPTION)
@@ -114,18 +118,21 @@ if(EQUINOX_ENABLE_ENCRYPTION)
     # Static preference matches the project's static NATS dependency setup.
     set(OPENSSL_USE_STATIC_LIBS TRUE CACHE BOOL
         "Prefer static OpenSSL libraries for Equinox TLS" FORCE)
-
     find_package(OpenSSL REQUIRED COMPONENTS SSL Crypto)
+else()
+    # A TLS-enabled cnats-config.cmake can reference these imported targets
+    # even when Equinox itself will use plain NATS. Find them quietly first so
+    # loading that package succeeds when OpenSSL is installed, without making
+    # OpenSSL a hard requirement for non-TLS NATS packages.
+    find_package(OpenSSL QUIET COMPONENTS SSL Crypto)
+endif()
 
-    if(NOT TARGET OpenSSL::SSL OR NOT TARGET OpenSSL::Crypto)
-        message(FATAL_ERROR
-            "OpenSSL was found, but its SSL/Crypto imported targets are missing. "
-            "Install the OpenSSL development package and set OPENSSL_ROOT_DIR "
-            "if the installation is not on CMake's search path.")
-    endif()
-
-    message(STATUS "Equinox: OpenSSL SSL target = OpenSSL::SSL")
-    message(STATUS "Equinox: OpenSSL Crypto target = OpenSSL::Crypto")
+if(TARGET OpenSSL::SSL AND TARGET OpenSSL::Crypto)
+    message(STATUS "Equinox: OpenSSL SSL and Crypto targets are available")
+elseif(EQUINOX_ENABLE_ENCRYPTION)
+    message(FATAL_ERROR
+        "NATS encryption is enabled, but OpenSSL SSL/Crypto targets are missing. "
+        "Install OpenSSL and set OPENSSL_ROOT_DIR if needed.")
 endif()
 
 # Threads are needed by the NATS client and by the learner's online condition
@@ -180,8 +187,8 @@ message(STATUS "  Output directory: ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 message(STATUS "  Targets: equinox-core, equinox-learner, equinox-thinker")
 message(STATUS "  NATS: static library requested")
 if(EQUINOX_ENABLE_ENCRYPTION)
-    message(STATUS "  NATS encryption: enabled (TLS; OpenSSL linked)")
+    message(STATUS "  NATS encryption: enabled (client TLS required)")
 else()
-    message(STATUS "  NATS encryption: disabled")
+    message(STATUS "  NATS encryption: disabled (client uses plain NATS)")
 endif()
 message(STATUS "")
