@@ -446,9 +446,12 @@ test::test(std::uint32_t& complexity, const context& seed) {
             complexity = static_cast<std::uint32_t>(attempt.chosen.size());
             if (attempt.chosen.size() == 1 &&
                 attempt.chosen.front().type == set_type::derived_concept) {
-                // A derived concept can seed the running set but cannot by
-                // itself perform a narrowing step. Leave bytes and bits in
-                // their default empty state and try a different anchor.
+                // A derived concept can seed a multi-descriptor test, but a
+                // singleton test is required by the packed-model semantics
+                // to use a base concept. With no later operand, this derived
+                // seed cannot narrow the running set. Leave bytes and bits
+                // empty so the validator never sees an invalid singleton,
+                // then try a different anchor.
                 continue;
             }
 

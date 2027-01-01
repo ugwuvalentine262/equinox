@@ -80,6 +80,17 @@
 //
 // A non-leaf node has at least one set descriptor.
 //
+// IMPORTANT SINGLE-DESCRIPTOR RULE: if the test has exactly ONE descriptor,
+// that descriptor MUST be a base `concept` (type 1), with its 32-bit
+// predicate key in context.concepts. A one-descriptor `derived_concept`
+// (type 2) is invalid, even though derived concepts are legal as the first
+// descriptor of a test with TWO OR MORE descriptors. A singleton test has no
+// later operand to narrow its seed, so it is specifically the direct test
+// "does this input concept contain any constants?" A derived singleton would
+// only reuse a path result and is not a valid model encoding. The tree
+// semantic validator rejects this encoding when constructing or reading a
+// tree; producers of packed nodes must obey the same rule.
+//
 // Each set descriptor is:
 //
 //     3 bits        set type, 1 ... 6
@@ -95,6 +106,12 @@
 //      5    derived_role_subject   16 bits, index in context.derived_roles
 //      6    derived_role_object    16 bits, index in context.derived_roles
 //      7    (unused)               a stream containing it is invalid
+//
+// Seed rule for tests with multiple descriptors: the first descriptor must
+// still be either `concept` or `derived_concept`. Role descriptors can only
+// narrow an existing running concept set, so they cannot seed a test. The
+// special singleton rule above further requires that a one-descriptor seed
+// be the base `concept` type.
 //
 // Type 0 ends the list of set descriptors.
 //

@@ -357,6 +357,17 @@ void tree::validate_() const {
             throw validation_error("non-leaf node at bit " +
                                    std::to_string(start) + " has an empty test");
         }
+        // A one-descriptor test has no later operand with which to narrow
+        // the seed. It therefore represents an ordinary base-concept test;
+        // accepting a derived concept here would only re-check an already
+        // established path value and is not a valid learned model test.
+        if (node.test.size() == 1 &&
+            node.test.front().type != equinox::nodes::set_type::concept_) {
+            throw validation_error(
+                "single-descriptor test at node bit " +
+                std::to_string(start) +
+                " must use a base concept descriptor");
+        }
         if (!seed_is_concept) {
             throw validation_error("test at node bit " +
                                    std::to_string(start) +
