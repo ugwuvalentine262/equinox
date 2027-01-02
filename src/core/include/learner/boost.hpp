@@ -128,8 +128,9 @@ public:
 
         // The minimum number of samples a tree must classify correctly. This
         // is a hard limit: the ensemble learner rejects any tree whose
-        // equinox::learner::tree::report::correct_count is less than it. It is not passed to
-        // the tree learner.
+        // equinox::learner::tree::report::correct_count is less than it, as
+        // well as any tree with no valid leaves. It is not passed to the tree
+        // learner.
         //
         // Range: (0, UINT32_MAX]. Default: 1.
         //
@@ -545,8 +546,8 @@ public:
     //                   .learn(tree_report);
     //           `weights` must be a named variable; the tree learner rejects
     //           temporary arguments.
-    //        b. If !model, stop; do not add it.
-    //        c. If tree_report.correct_count < hyperparams_.min_correct, or
+    //        b. If !model, tree_report.leaf_count == 0, or
+    //           tree_report.correct_count < hyperparams_.min_correct, or
     //           the similarity (see hyperparams::max_similarity) between its
     //           correctly_predicted_samples and any accepted tree's saved
     //           correct-sample index set is

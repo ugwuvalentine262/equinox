@@ -632,12 +632,6 @@ equinox::boost boost::learn(report& _report) {
         _report.goal_matching_buffer_limit_exceeded +=
             tree_report.buffer_limit_exceeded;
 
-        // 5b. An empty tree means the tree learner failed: stop, and keep
-        // what has been built so far.
-        if (!stage) {
-            break;
-        }
-
         // The tree learner has already collected and sorted the indexes from
         // valid leaf matching sets. The same data drives the minimum-correct
         // count and duplicate-tree similarity checks; no separate inference
@@ -645,9 +639,12 @@ equinox::boost boost::learn(report& _report) {
         const equinox::learner::sample_indexes& stage_correct_samples =
             tree_report.correctly_predicted_samples;
 
-        // 5c. A tree that gets too few samples right, or that gets mostly
-        // the same samples right as an accepted tree, is rejected.
-        if (tree_report.correct_count < hyperparams_.min_correct ||
+        // 5b. A tree with no leaves, too few correct samples, or too much
+        // overlap with an accepted tree is rejected and uses the retry budget.
+        // An empty model is treated the same way: it cannot contribute a leaf
+        // and must not terminate training before the retry policy is applied.
+        if (!stage || tree_report.leaf_count == 0 ||
+            tree_report.correct_count < hyperparams_.min_correct ||
             too_similar(stage_correct_samples, accepted_correct_samples,
                         hyperparams_.max_similarity)) {
             // The total for the report is never reset.
