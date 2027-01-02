@@ -63,7 +63,8 @@ struct test_report {
     metric result;                 // accuracy, precision, correct
 };
 
-// Builds the JSON report text. `training` is null for a test-only run.
+// Builds the JSON report text. `training` is null for a test-only run. When
+// present, the training object includes the learner's termination_reason.
 std::string format_report(const learner_type::report* training,
                           const std::vector<test_report>& testing);
 

@@ -378,7 +378,10 @@ public:
     //  Filled by learn(). Converting it to JSON is the job of another module.
     //
     //  Plain data. A default-constructed report is all zeros and empty,
-    //  except `params`, which holds the default settings.
+    //  except `params`, which holds the default settings. `termination_reason`
+    //  is set by learn() to "invalid_input", "max_retries", "max_population",
+    //  "min_accuracy", or "min_precision". If both metric targets are met on
+    //  the same stage, "min_accuracy" takes precedence.
     //
     //  After learn(), metrics.size() == tree_reports.size(): element i of
     //  each describes stage i. The number of trees in the ensemble is
@@ -408,6 +411,12 @@ public:
         // hyperparams::min_correct and max_similarity). Unlike the retry counter in learn(), it
         // is never reset when a tree succeeds.
         std::size_t rejections = 0;
+
+        // Why learn() stopped: "invalid_input", "max_retries",
+        // "max_population", "min_accuracy", or "min_precision". If both
+        // metric targets are met on the same stage, "min_accuracy" takes
+        // precedence. Empty until learn() runs.
+        std::string termination_reason;
 
         // Totals from every tree-learning attempt, including trees that were
         // rejected or failed. These are emitted at the boost-report level;
@@ -563,15 +572,22 @@ public:
     //        e. Evaluate the WHOLE ensemble on the training set and record
     //           the accuracy, precision and correct count for this stage (see
     //           EVALUATING THE ENSEMBLE).
-    //        f. If accuracy >= hyperparams_.min_accuracy and
-    //           precision >= hyperparams_.min_precision, stop, even if fewer
-    //           than max_population trees have been accepted. Both values are those
-    //           recorded in step e.
+    //        f. If accuracy >= hyperparams_.min_accuracy, stop and set
+    //           termination_reason to "min_accuracy". Otherwise, if precision
+    //           >= hyperparams_.min_precision, stop and set it to
+    //           "min_precision". If both are met on this stage, accuracy takes
+    //           precedence. The values are those recorded in step e.
     //        g. Recompute all the weights for the next stage with SAMPLE
     //           WEIGHTS (step 4), taking C from the ensemble evaluated in
     //           step e. The update starts from the certainties, not from the
     //           previous weights.
-    //   6. Return the ensemble.
+    //   6. Set report.termination_reason to "max_population" if the loop
+    //      exhausts the accepted-tree limit, "max_retries" if rejection
+    //      retries are exhausted, "min_accuracy" or "min_precision" when
+    //      either metric target is met (accuracy takes precedence if both are
+    //      met together). Invalid parameters or an empty
+    //      dataset set it to "invalid_input" before returning.
+    //      Return the ensemble.
     //
     // May throw std::bad_alloc; `_report` may then be only partly filled.
     equinox::boost learn(report& _report);

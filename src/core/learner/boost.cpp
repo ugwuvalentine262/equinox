@@ -560,6 +560,7 @@ equinox::boost boost::learn(report& _report) {
     // model converts to false, which tells the caller training failed.
     equinox::boost model;
     if (!hyperparams_ || !dataset_) {
+        _report.termination_reason = "invalid_input";
         return model;
     }
 
@@ -651,6 +652,7 @@ equinox::boost boost::learn(report& _report) {
             ++_report.rejections;
             // No retries left: stop training.
             if (retries == hyperparams_.max_retries) {
+                _report.termination_reason = "max_retries";
                 break;
             }
             // Try again with the SAME weights.
@@ -731,9 +733,14 @@ equinox::boost boost::learn(report& _report) {
         // One metric per accepted tree.
         _report.metrics.push_back(metric);
 
-        // 5f. Stop early only when BOTH targets are met.
-        if (metric.accuracy >= hyperparams_.min_accuracy &&
-            metric.precision >= hyperparams_.min_precision) {
+        // 5f. Stop early when EITHER target is met. If both are met on this
+        // stage, report min_accuracy as the deterministic reason.
+        if (metric.accuracy >= hyperparams_.min_accuracy) {
+            _report.termination_reason = "min_accuracy";
+            break;
+        }
+        if (metric.precision >= hyperparams_.min_precision) {
+            _report.termination_reason = "min_precision";
             break;
         }
 
@@ -741,6 +748,10 @@ equinox::boost boost::learn(report& _report) {
         // certainties again, not from the previous weights.
         weights = sample_weights(dataset_, hyperparams_.learning_rate,
                                  correct_scores);
+    }
+
+    if (_report.termination_reason.empty()) {
+        _report.termination_reason = "max_population";
     }
 
     // ---- Step 6: the trained ensemble ----

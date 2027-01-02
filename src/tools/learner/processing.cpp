@@ -239,6 +239,8 @@ std::string format_report(const learner_type::report* training,
             << "        },\n"
             // The population is the number of accepted trees.
             << "        \"population\": " << number(training->tree_reports.size()) << ",\n"
+            << "        \"termination_reason\": \""
+            << training->termination_reason << "\",\n"
             // Trees the learner discarded during the whole run.
             << "        \"rejections\": " << number(training->rejections) << ",\n"
             << "        \"goal_matching_timeouts\": "
@@ -410,8 +412,19 @@ int run_offline(const runtime_config& settings) {
         }
         std::clog << "training on " << trainset.size() << " samples from "
                   << *settings.trainset_file << '\n';
-        if (!train_model(trainset, settings.parameters, model, training) ||
-            !write_model_file(settings.model_file, model)) {
+        if (!train_model(trainset, settings.parameters, model, training)) {
+            // A run can finish without an accepted tree after exhausting its
+            // retries. Preserve its termination reason in the configured JSON
+            // report even though there is no model to write or test.
+            if (settings.report_file) {
+                const std::string report = format_report(&training, {});
+                if (!emit_report(report, *settings.report_file)) {
+                    return 1;
+                }
+            }
+            return 1;
+        }
+        if (!write_model_file(settings.model_file, model)) {
             return 1;
         }
     } else {
