@@ -64,7 +64,8 @@ struct test_report {
 };
 
 // Builds the JSON report text. `training` is null for a test-only run. When
-// present, the training object includes the learner's termination_reason.
+// present, the training object includes the learner's termination_reason and
+// elapsed time from boost::learn(), split into nonzero units.
 std::string format_report(const learner_type::report* training,
                           const std::vector<test_report>& testing);
 

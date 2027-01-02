@@ -16,6 +16,7 @@
 #include <optional>
 #include <sstream>
 #include <type_traits>
+#include <utility>
 
 #include <json_utils.hpp>      // equinox::parse_no_duplicates
 #include <thinker/boost.hpp>   // equinox::thinker::boost (predicts with a whole model)
@@ -141,6 +142,37 @@ std::string number(Number value) {
     return std::string(buffer, end.ptr);
 }
 
+// Formats elapsed training time as nonzero whole units only.
+std::string elapsed_duration(std::uint64_t milliseconds) {
+    constexpr std::uint64_t week = 7 * 24 * 60 * 60 * 1000;
+    constexpr std::uint64_t day = 24 * 60 * 60 * 1000;
+    constexpr std::uint64_t hour = 60 * 60 * 1000;
+    constexpr std::uint64_t minute = 60 * 1000;
+    constexpr std::uint64_t second = 1000;
+    const std::pair<const char*, std::uint64_t> units[] = {
+        {"weeks", week}, {"days", day}, {"hours", hour},
+        {"minutes", minute}, {"seconds", second}, {"milliseconds", 1}};
+
+    std::string result = "{";
+    bool first = true;
+    for (const auto& [name, unit] : units) {
+        const std::uint64_t value = milliseconds / unit;
+        milliseconds %= unit;
+        if (value == 0) {
+            continue;
+        }
+        if (!first) {
+            result += ", ";
+        }
+        first = false;
+        result += "\"";
+        result += name;
+        result += "\": " + number(value);
+    }
+    result += "}";
+    return result;
+}
+
 // Writes a JSON array with one entry per line, or [] when it is empty.
 //   out    : where to write
 //   items  : the things to list
@@ -241,6 +273,8 @@ std::string format_report(const learner_type::report* training,
             << "        \"population\": " << number(training->tree_reports.size()) << ",\n"
             << "        \"termination_reason\": \""
             << training->termination_reason << "\",\n"
+            << "        \"elapsed\": "
+            << elapsed_duration(training->elapsed_milliseconds) << ",\n"
             // Trees the learner discarded during the whole run.
             << "        \"rejections\": " << number(training->rejections) << ",\n"
             << "        \"goal_matching_timeouts\": "

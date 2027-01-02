@@ -418,6 +418,11 @@ public:
         // precedence. Empty until learn() runs.
         std::string termination_reason;
 
+        // Elapsed wall-clock time spent inside boost::learn(), in whole
+        // milliseconds. JSON reporting splits this into nonzero calendar-like
+        // units (weeks through milliseconds).
+        std::uint64_t elapsed_milliseconds = 0;
+
         // Totals from every tree-learning attempt, including trees that were
         // rejected or failed. These are emitted at the boost-report level;
         // per-tree JSON entries keep only their existing tree metrics.

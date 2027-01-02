@@ -37,6 +37,7 @@
 #include <learner/boost.hpp> // the class being implemented
 
 #include <algorithm>   // std::any_of, std::max, std::max_element
+#include <chrono>      // std::chrono::steady_clock
 #include <cmath>       // std::exp
 #include <iostream>    // std::clog
 #include <limits>      // std::numeric_limits
@@ -548,9 +549,22 @@ boost::boost(const equinox::dataset& dataset, const hyperparams& params)
 // Trains and returns the ensemble, and describes the run in `_report`.
 // ----------------------------------------------------------------------------
 equinox::boost boost::learn(report& _report) {
+    const auto started = std::chrono::steady_clock::now();
     // ---- Step 1: a clean report ----
     // Nothing from an earlier call may survive.
     _report = report{};
+    struct elapsed_timer {
+        report& destination;
+        std::chrono::steady_clock::time_point started;
+
+        ~elapsed_timer() {
+            const auto duration = std::chrono::duration_cast<
+                std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - started);
+            destination.elapsed_milliseconds =
+                static_cast<std::uint64_t>(duration.count());
+        }
+    } timer{_report, started};
     // Record what this run was given.
     _report.params = hyperparams_;
     _report.dataset_size = dataset_.size();
